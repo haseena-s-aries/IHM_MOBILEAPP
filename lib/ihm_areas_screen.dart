@@ -504,6 +504,11 @@ class _IhmAreaChecklistScreenState extends State<IhmAreaChecklistScreen> {
         builder: (context, setDialogState) {
           void submit() {
             final text = controller.text.trim().toUpperCase();
+            // Blank (or just the letter) clears the number.
+            if (text.isEmpty || text == prefix) {
+              Navigator.pop(dialogContext, '');
+              return;
+            }
             if (!RegExp(r'^[SV]\d+$').hasMatch(text)) {
               setDialogState(
                 () => errorText = 'Enter S or V followed by a number, e.g. '
@@ -536,8 +541,14 @@ class _IhmAreaChecklistScreenState extends State<IhmAreaChecklistScreen> {
               textCapitalization: TextCapitalization.characters,
               decoration: InputDecoration(
                 hintText: '${prefix.isEmpty ? 'S' : prefix}01',
+                helperText: 'Leave blank to clear',
                 errorText: errorText,
                 errorMaxLines: 3,
+                suffixIcon: IconButton(
+                  tooltip: 'Clear',
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () => controller.clear(),
+                ),
               ),
               onSubmitted: (_) => submit(),
             ),
@@ -553,7 +564,28 @@ class _IhmAreaChecklistScreenState extends State<IhmAreaChecklistScreen> {
       ),
     );
     controller.dispose();
-    if (value == null || value == current || !mounted) return;
+    if (value == null || !mounted) return;
+
+    // Clearing: decided checkpoints keep just their letter (S / V), "Not
+    // decided" ones get no number.
+    if (value.isEmpty) {
+      if (!_hasEnteredNumber(checkpoint) && current == prefix) return;
+      try {
+        final saved = await IhmOfflineService.saveSampleNumber(
+          checkpoint: checkpoint,
+          sampleNo: prefix,
+        );
+        if (!mounted) return;
+        setState(() => _mergeCheckpoint(saved));
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not clear the number: $error')),
+        );
+      }
+      return;
+    }
+    if (value == current) return;
 
     final used = await IhmOfflineService.isSampleNumberUsed(
       jobId: checkpoint.surveyJobId,

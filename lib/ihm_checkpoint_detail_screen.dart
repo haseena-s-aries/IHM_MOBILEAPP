@@ -1767,6 +1767,72 @@ class _ImagesTabState extends State<_ImagesTab> {
     );
   }
 
+  /// Saves a copy of the image to the phone (Pictures/IHM/<date>), online
+  /// or offline.
+  Future<void> _downloadPhoto(IhmSamplingPhoto photo) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      Uint8List? bytes;
+      final localPath = _localPhotoPath(photo);
+      if (localPath != null) {
+        bytes = await File(localPath).readAsBytes();
+      } else if (_online) {
+        final response = await http.get(
+          Uri.parse(ApiService.fileUrl(_displayPhotoPath(photo))),
+        );
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          bytes = response.bodyBytes;
+        }
+      }
+      if (bytes == null || bytes.isEmpty) {
+        messenger.showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('Image not available offline'),
+          ),
+        );
+        return;
+      }
+
+      final savedTo = await PhoneGallery.saveCheckpointPhoto(
+        bytes: bytes,
+        sampleNo: widget.checkpoint.sampleNo,
+      );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Row(
+            children: [
+              Icon(
+                savedTo == null
+                    ? Icons.sd_card_alert_outlined
+                    : Icons.download_done_rounded,
+                color: Colors.white,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  savedTo == null
+                      ? 'Download failed'
+                          '${PhoneGallery.lastError == null ? '' : '\n${PhoneGallery.lastError}'}'
+                      : 'Saved to Pictures/IHM',
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Download failed\n$error'),
+        ),
+      );
+    }
+  }
+
   Future<void> _deletePhoto(IhmSamplingPhoto photo) async {
     final confirmed = await AppDialog.confirm(
       context,
@@ -1967,6 +2033,24 @@ class _ImagesTabState extends State<_ImagesTab> {
                                 ),
                               ),
                             ),
+
+                          Positioned(
+                            right: 6,
+                            bottom: 6,
+                            child: Material(
+                              color: Colors.black.withOpacity(0.58),
+                              shape: const CircleBorder(),
+                              child: IconButton(
+                                tooltip: 'Download to phone',
+                                icon: const Icon(
+                                  Icons.download_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                                onPressed: () => _downloadPhoto(photo),
+                              ),
+                            ),
+                          ),
 
                           Positioned(
                             top: 6,
