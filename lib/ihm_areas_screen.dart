@@ -483,6 +483,8 @@ class _IhmAreaChecklistScreenState extends State<IhmAreaChecklistScreen> {
       RegExp(r'^[SV]\d+$', caseSensitive: false)
           .hasMatch(checkpoint.sampleNo.trim());
 
+  static const String _notDecidedAction = '__not_decided__';
+
   /// Lets the surveyor type the sample / visual number (S01, V01, ...).
   /// Numbers are no longer generated automatically.
   Future<void> _enterSampleNumber(IhmCheckpoint checkpoint) async {
@@ -552,12 +554,31 @@ class _IhmAreaChecklistScreenState extends State<IhmAreaChecklistScreen> {
               ),
               onSubmitted: (_) => submit(),
             ),
+            actionsAlignment: MainAxisAlignment.spaceBetween,
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Cancel'),
+              if (!checkpoint.isUndecided)
+                TextButton.icon(
+                  onPressed: () =>
+                      Navigator.pop(dialogContext, _notDecidedAction),
+                  icon: const Icon(Icons.help_outline_rounded, size: 18),
+                  label: const Text('Not decided'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: _c.textSecond,
+                  ),
+                )
+              else
+                const SizedBox.shrink(),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 4),
+                  FilledButton(onPressed: submit, child: const Text('Save')),
+                ],
               ),
-              FilledButton(onPressed: submit, child: const Text('Save')),
             ],
           );
         },
@@ -565,6 +586,11 @@ class _IhmAreaChecklistScreenState extends State<IhmAreaChecklistScreen> {
     );
     controller.dispose();
     if (value == null || !mounted) return;
+
+    if (value == _notDecidedAction) {
+      await _changeProcedure(checkpoint, 'NotDecided');
+      return;
+    }
 
     // Clearing: decided checkpoints keep just their letter (S / V), "Not
     // decided" ones get no number.
@@ -617,16 +643,10 @@ class _IhmAreaChecklistScreenState extends State<IhmAreaChecklistScreen> {
     }
 
     try {
-      var target = checkpoint;
-      // Not decided yet: the letter typed decides Sample or Visual.
-      if (checkpoint.isUndecided) {
-        target = await IhmOfflineService.saveCheckpointProcedure(
-          checkpoint: checkpoint,
-          procedureType: value.startsWith('V') ? 'Visual' : 'Sample',
-        );
-      }
+      // The number never changes the category: a "Not decided" checkpoint
+      // stays Not decided until S or V is tapped.
       final saved = await IhmOfflineService.saveSampleNumber(
-        checkpoint: target,
+        checkpoint: checkpoint,
         sampleNo: value,
       );
       if (!mounted) return;
@@ -725,11 +745,10 @@ class _IhmAreaChecklistScreenState extends State<IhmAreaChecklistScreen> {
                     value: procedure,
                     decoration: const InputDecoration(labelText: 'Procedure'),
                     items: [
-                      if (checkpoint.isUndecided)
-                        const DropdownMenuItem(
-                          value: 'Not decided',
-                          child: Text('Not decided'),
-                        ),
+                      const DropdownMenuItem(
+                        value: 'Not decided',
+                        child: Text('Not decided'),
+                      ),
                       const DropdownMenuItem(
                         value: 'Visual',
                         child: Text('Visual'),

@@ -414,25 +414,39 @@ class IhmOfflineService {
     }
 
     final db = await DatabaseHelper.instance.database;
-    final isVisual = procedureType.toLowerCase() == 'visual';
+    final type = procedureType.toLowerCase().replaceAll(' ', '');
+    final isVisual = type == 'visual';
+    // Back to "Not decided": keep a typed number, clear a bare S / V.
+    final isUndecided = type == 'notdecided' || type == 'none';
     final currentCode = checkpoint.sampleNo.trim();
     final procedureCode = isVisual ? 'V' : 'S';
-    final updatedCode = RegExp(r'^[SV](\d+)$', caseSensitive: false).hasMatch(currentCode)
-        ? '$procedureCode${currentCode.substring(1)}'
-        : (currentCode.isEmpty ||
-                  currentCode == '-' ||
-                  currentCode.toUpperCase() == 'S' ||
-                  currentCode.toUpperCase() == 'V'
-              ? procedureCode
-              : currentCode);
+    final String updatedCode;
+    if (isUndecided) {
+      final upper = currentCode.toUpperCase();
+      updatedCode = (upper == 'S' || upper == 'V' || upper == '-')
+          ? ''
+          : currentCode;
+    } else {
+      updatedCode =
+          RegExp(r'^[SV](\d+)$', caseSensitive: false).hasMatch(currentCode)
+          ? '$procedureCode${currentCode.substring(1)}'
+          : (currentCode.isEmpty ||
+                    currentCode == '-' ||
+                    currentCode.toUpperCase() == 'S' ||
+                    currentCode.toUpperCase() == 'V'
+                ? procedureCode
+                : currentCode);
+    }
+    final samplingValue = isUndecided ? '-' : (isVisual ? '-' : 'S');
+    final visualValue = isUndecided ? '-' : (isVisual ? 'V' : '-');
 
     await _upsertCheckpointBase(db, checkpoint);
     await db.update(
       'ihm_checkpoints',
       {
         'sampleNo': updatedCode,
-        'visualCheck': isVisual ? 'V' : '-',
-        'samplingCheck': isVisual ? '-' : 'S',
+        'visualCheck': visualValue,
+        'samplingCheck': samplingValue,
         'synced': 0,
         'updatedAt': DateTime.now().toIso8601String(),
       },
@@ -453,8 +467,8 @@ class IhmOfflineService {
     // record so the card immediately changes from S↔V while offline.
     return saved.copyWith(
       sampleNo: updatedCode,
-      samplingCheck: isVisual ? '-' : 'S',
-      visualCheck: isVisual ? 'V' : '-',
+      samplingCheck: samplingValue,
+      visualCheck: visualValue,
     );
   }
 
