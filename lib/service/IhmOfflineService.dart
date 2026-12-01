@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -11,6 +12,7 @@ import 'package:Auras/service/ihm_photo_storage_stub.dart'
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
 import 'package:sqflite/sqflite.dart';
 
 class IhmOfflineService {
@@ -830,6 +832,10 @@ class IhmOfflineService {
   /// Online it is saved on the server straight away; offline (or when a
   /// selected photo has not uploaded yet) it is saved on the phone and sent
   /// on the next sync.
+  /// Saves which photos (max 2) appear in the report for a checkpoint.
+  /// Saved on the phone straight away (the tick shows instantly, online or
+  /// offline) and sent to the server in the background, after any pending
+  /// photo uploads.
   static Future<void> saveAppendixThreeSelection({
     required IhmCheckpoint checkpoint,
     required List<int> photoIds,
@@ -844,61 +850,155 @@ class IhmOfflineService {
 
     final db = await DatabaseHelper.instance.database;
     final now = DateTime.now().toIso8601String();
-
-    Future<void> saveLocally() async {
-      await db.transaction((txn) async {
+    await db.transaction((txn) async {
+      await txn.update(
+        'ihm_sampling_photos',
+        {'showInAppendixThree': 0, 'appendixThreeSortOrder': 0},
+        where: 'ihmCheckpointId = ?',
+        whereArgs: [checkpoint.id],
+      );
+      for (var i = 0; i < photoIds.length; i++) {
         await txn.update(
           'ihm_sampling_photos',
-          {'showInAppendixThree': 0, 'appendixThreeSortOrder': 0},
-          where: 'ihmCheckpointId = ?',
-          whereArgs: [checkpoint.id],
+          {
+            'showInAppendixThree': 1,
+            'appendixThreeSortOrder': i + 1,
+            'updatedAt': now,
+          },
+          where: 'id = ?',
+          whereArgs: [photoIds[i]],
         );
-        for (var i = 0; i < photoIds.length; i++) {
-          await txn.update(
-            'ihm_sampling_photos',
-            {
-              'showInAppendixThree': 1,
-              'appendixThreeSortOrder': i + 1,
-              'updatedAt': now,
-            },
-            where: 'id = ?',
-            whereArgs: [photoIds[i]],
-          );
-        }
-      });
-    }
-
-    final allUploaded = photoIds.every((id) => id > 0);
-    if (allUploaded && await isOnline) {
-      try {
-        final saved = await ApiService.saveAppendixThreeSelection(
-          checkpointId: checkpoint.id,
-          photoIds: photoIds,
-        );
-        await saveLocally();
-        try {
-          await _cachePhotos(checkpoint, saved);
-        } catch (_) {}
-        return;
-      } catch (error) {
-        debugPrint('[IHM] report image selection queued offline: $error');
       }
-    }
-
-    await saveLocally();
-    // Only the latest selection matters.
-    await db.delete(
-      'ihm_sync_queue',
-      where: "entityType = 'appendixSelection' AND entityLocalId = ? AND status IN (0, 2)",
-      whereArgs: [checkpoint.id],
-    );
+      // Only the latest selection matters.
+      await txn.delete(
+        'ihm_sync_queue',
+        where:
+            "entityType = 'appendixSelection' AND entityLocalId = ? AND status IN (0, 2)",
+        whereArgs: [checkpoint.id],
+      );
+    });
     await _enqueue(
       entityType: 'appendixSelection',
       entityLocalId: checkpoint.id,
       operation: 'update',
       payload: {'checkpointId': checkpoint.id},
     );
-    await syncPendingIhmData();
+    // Do not wait for the server: the screen updates from the phone.
+    unawaited(syncPendingIhmData());
+  }
+
+  /// Rotates a report image 90° clockwise, online or offline.
+  ///
+  /// The phone rotates its own copy immediately (same direction as the
+  /// server) and queues one server rotation per tap. The server rotation is
+  /// sent in the background, after the photo itself has uploaded.
+  static Future<IhmSamplingPhoto> rotateAppendixThreeImage(
+    IhmSamplingPhoto photo,
+  ) async {
+    if (kIsWeb) {
+      return ApiService.rotateAppendixThreeImage(photoId: photo.id);
+    }
+
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.query(
+      'ihm_sampling_photos',
+      where: 'id = ?',
+      whereArgs: [photo.id],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw Exception('Image not found on this phone.');
+    final row = rows.first;
+
+    // Rotate the image currently shown (already rotated copy, else original).
+    String? sourcePath;
+    for (final candidate in [
+      row['appendixThreeEditedLocalFilePath']?.toString(),
+      row['localFilePath']?.toString(),
+    ]) {
+      if (candidate != null &&
+          candidate.isNotEmpty &&
+          await _canReadLocalFile(candidate)) {
+        sourcePath = candidate;
+        break;
+      }
+    }
+    if (sourcePath == null) {
+      if (await isOnline && photo.id > 0) {
+        final rotated = await ApiService.rotateAppendixThreeImage(
+          photoId: photo.id,
+        );
+        await _cachePhotos(
+          _checkpointForRelatedUpload(
+            surveyJobId: _int(row['surveyJobId']),
+            ihmAreaId: _int(row['ihmAreaId']),
+            checkpointId: _int(row['ihmCheckpointId']),
+            sampleNo: '',
+          ),
+          [rotated],
+        );
+        return (await getLocalCheckpointPhotos(
+          _int(row['ihmCheckpointId']),
+        )).firstWhere((p) => p.id == photo.id, orElse: () => rotated);
+      }
+      throw Exception('Image not available offline. Please sync online once.');
+    }
+
+    final result = await compute(
+      _rotateJpegClockwise,
+      await readIhmLocalPhoto(sourcePath),
+    );
+    final newPath = await writeIhmLocalFile(
+      result.bytes,
+      'rotated_${photo.id.abs()}.jpg',
+      folderName: 'ihm_sampling_photos',
+    );
+
+    // Remove the previous rotated copy made on this phone.
+    final previous = row['appendixThreeEditedLocalFilePath']?.toString();
+    if (previous != null &&
+        previous != newPath &&
+        previous.contains('rotated_')) {
+      try {
+        await deleteIhmLocalFile(previous);
+      } catch (_) {}
+    }
+
+    final serverEditedPath = row['appendixThreeEditedFilePath']?.toString();
+    await db.update(
+      'ihm_sampling_photos',
+      {
+        'appendixThreeEditedLocalFilePath': newPath,
+        // Keeps the display rule (edited image when width/height are set)
+        // working until the server path arrives.
+        'appendixThreeEditedFilePath':
+            (serverEditedPath == null || serverEditedPath.isEmpty)
+            ? newPath
+            : serverEditedPath,
+        'appendixThreeWidth': result.width,
+        'appendixThreeHeight': result.height,
+        // Pending: a server refresh must not replace the rotated copy.
+        'synced': 0,
+        'updatedAt': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [photo.id],
+    );
+
+    await _enqueue(
+      entityType: 'appendixRotate',
+      entityLocalId: photo.id,
+      operation: 'rotate',
+      payload: {'localId': photo.id},
+    );
+    unawaited(syncPendingIhmData());
+
+    final updated = await db.query(
+      'ihm_sampling_photos',
+      where: 'id = ?',
+      whereArgs: [photo.id],
+      limit: 1,
+    );
+    return _photoFromLocal(updated.first);
   }
 
   static Future<void> deleteCheckpointPhoto(IhmSamplingPhoto photo) async {
@@ -1010,7 +1110,8 @@ class IhmOfflineService {
         // taken offline already have their server ids.
         orderBy:
             "CASE WHEN entityType = 'photo' THEN 1 "
-            "WHEN entityType = 'appendixSelection' THEN 2 ELSE 0 END, id ASC",
+            "WHEN entityType = 'appendixSelection' THEN 2 "
+            "WHEN entityType = 'appendixRotate' THEN 3 ELSE 0 END, id ASC",
       );
       final total = queue.length;
       var processed = 0;
@@ -1344,6 +1445,16 @@ class IhmOfflineService {
     Database db,
     Map<String, Object?> item,
   ) async {
+    // Re-read the item: an earlier item in this run (e.g. an offline photo
+    // upload) may have re-keyed it to the photo's server id.
+    final fresh = await db.query(
+      'ihm_sync_queue',
+      where: 'id = ?',
+      whereArgs: [_int(item['id'])],
+      limit: 1,
+    );
+    if (fresh.isNotEmpty) item = fresh.first;
+
     final entityType = item['entityType']?.toString();
     final operation = item['operation']?.toString();
     final payload = jsonDecode(item['payloadJson']?.toString() ?? '{}');
@@ -1403,6 +1514,47 @@ class IhmOfflineService {
         {
           'serverId': synced.id,
           'synced': 1,
+          'updatedAt': DateTime.now().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [localId],
+      );
+      return;
+    }
+
+    if (entityType == 'appendixRotate') {
+      final localId = _int(payload['localId']);
+      final rows = await db.query(
+        'ihm_sampling_photos',
+        columns: ['serverId'],
+        where: 'id = ?',
+        whereArgs: [localId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return; // Photo deleted meanwhile.
+      final serverId = _int(rows.first['serverId']);
+      if (serverId <= 0) {
+        throw Exception('Photo $localId is not uploaded yet.');
+      }
+      final rotated = await ApiService.rotateAppendixThreeImage(
+        photoId: serverId,
+      );
+      // More rotations of this photo still queued?
+      final pending = await db.rawQuery(
+        "SELECT COUNT(*) AS c FROM ihm_sync_queue WHERE entityType = 'appendixRotate' "
+        "AND entityLocalId = ? AND status IN (0, 2) AND id != ?",
+        [localId, _int(item['id'])],
+      );
+      final morePending = _int(pending.first['c']) > 0;
+      await db.update(
+        'ihm_sampling_photos',
+        {
+          // The phone already shows the final rotation; keep its file and
+          // take the server's path and size.
+          'appendixThreeEditedFilePath': rotated.appendixThreeEditedFilePath,
+          'appendixThreeWidth': rotated.appendixThreeWidth,
+          'appendixThreeHeight': rotated.appendixThreeHeight,
+          'synced': morePending ? 0 : 1,
           'updatedAt': DateTime.now().toIso8601String(),
         },
         where: 'id = ?',
@@ -1565,7 +1717,13 @@ class IhmOfflineService {
       // does not know about it yet (a queued selection is sent next).
       final localRow = await txn.query(
         'ihm_sampling_photos',
-        columns: ['showInAppendixThree', 'appendixThreeSortOrder'],
+        columns: [
+          'showInAppendixThree',
+          'appendixThreeSortOrder',
+          'appendixThreeEditedLocalFilePath',
+          'appendixThreeWidth',
+          'appendixThreeHeight',
+        ],
         where: 'id = ?',
         whereArgs: [localId],
         limit: 1,
@@ -1583,6 +1741,17 @@ class IhmOfflineService {
         values['appendixThreeSortOrder'] =
             _int(localRow.first['appendixThreeSortOrder']);
       }
+      // Keep a rotation made offline (queued rotations follow the upload).
+      final rotatedLocal = localRow.isEmpty
+          ? null
+          : localRow.first['appendixThreeEditedLocalFilePath']?.toString();
+      if (rotatedLocal != null && rotatedLocal.isNotEmpty) {
+        values['appendixThreeEditedLocalFilePath'] = rotatedLocal;
+        values['appendixThreeEditedFilePath'] = rotatedLocal;
+        values['appendixThreeWidth'] = localRow.first['appendixThreeWidth'];
+        values['appendixThreeHeight'] = localRow.first['appendixThreeHeight'];
+        values['synced'] = 0;
+      }
 
       await txn.update(
         'ihm_sampling_photos',
@@ -1596,7 +1765,8 @@ class IhmOfflineService {
         final queueRows = await txn.query(
           'ihm_sync_queue',
           columns: ['id', 'payloadJson'],
-          where: "entityType = 'photo' AND entityLocalId = ? AND status != 1",
+          where:
+              "entityType IN ('photo', 'appendixRotate') AND entityLocalId = ? AND status != 1",
           whereArgs: [localId],
         );
         for (final row in queueRows) {
@@ -2202,4 +2372,26 @@ class IhmOfflineCacheException implements Exception {
     final extra = failures.length > 3 ? ' (+${failures.length - 3} more)' : '';
     return 'Job $jobId partial offline cache: $shown$extra';
   }
+}
+
+
+class _RotatedImage {
+  final Uint8List bytes;
+  final int width;
+  final int height;
+
+  _RotatedImage(this.bytes, this.width, this.height);
+}
+
+/// Runs in a background isolate: decode, rotate 90° clockwise (same as the
+/// server's ImageSharp Rotate(90)), encode as JPEG.
+_RotatedImage _rotateJpegClockwise(Uint8List bytes) {
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null) throw Exception('Unsupported image.');
+  final rotated = img.copyRotate(decoded, angle: 90);
+  return _RotatedImage(
+    Uint8List.fromList(img.encodeJpg(rotated, quality: 90)),
+    rotated.width,
+    rotated.height,
+  );
 }
