@@ -819,10 +819,12 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
       } else {
         // ðŸ’¡ You can decode error body too
         var message = response.body.trim();
+        String? code;
         if (message.isNotEmpty) {
           try {
             final decoded = jsonDecode(message);
             if (decoded is Map<String, dynamic>) {
+              code = decoded['code']?.toString();
               message = decoded['message']?.toString() ?? message;
             }
           } on FormatException {
@@ -835,10 +837,12 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
         } else if (message.isEmpty) {
           message = 'Login failed with HTTP ${response.statusCode}.';
         }
-        throw Exception('Login failed: $message');
+        throw LoginFailure(code: code, message: message);
       }
+    } on LoginFailure {
+      rethrow;
     } catch (e) {
-      // ðŸ”¥ Catch network/format errors
+      // Network / format errors
       throw Exception('Login error: $e');
     }
   }
@@ -2629,4 +2633,17 @@ class SurveyorOption {
     if (email.trim().isEmpty) return name;
     return '$name - $email';
   }
+}
+
+
+/// A login rejected by the server, with its reason code
+/// (user_not_found, wrong_password, pending_approval, account_rejected).
+class LoginFailure implements Exception {
+  final String? code;
+  final String message;
+
+  LoginFailure({this.code, required this.message});
+
+  @override
+  String toString() => message;
 }

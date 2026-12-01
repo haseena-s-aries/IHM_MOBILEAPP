@@ -126,54 +126,55 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      var errorMessage = e.toString();
-      errorMessage = errorMessage
-          .replaceFirst('Exception: Login error: Exception: Login failed: ', '')
-          .replaceFirst('Exception: Login error: ', '')
-          .replaceFirst('Exception: ', '');
-
-      final lower = errorMessage.toLowerCase();
-      if (errorMessage.contains('Invalid Password') ||
-          errorMessage.contains('Invalid Email')) {
-        errorMessage = 'Invalid email or password.';
-      } else if (lower.contains('failed host lookup') ||
-          lower.contains('socketexception') ||
-          lower.contains('socketfailed') ||
-          lower.contains('network is unreachable') ||
-          lower.contains('connection refused') ||
-          lower.contains('connection timed out') ||
-          lower.contains('clientexception')) {
-        // The phone could not reach the server (no internet, or DNS blocked).
-        // This is not an account problem: the same email can be signed in
-        // on more than one phone.
-        errorMessage =
-            'Cannot connect to the server.\n\n'
-            'Please check this phone\'s internet connection (mobile data or '
-            'Wi-Fi) and try again. If you have internet, turn off '
-            '"Private DNS" or any VPN / ad blocker in phone settings.';
-      } else if (errorMessage.trim().isEmpty) {
-        errorMessage = 'Login failed. Please try again.';
-      }
-
-      showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          title: const Text('Login Failed'),
-          content: Text(errorMessage),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('OK'),
-            ),
-          ],
-        ),
-      );
+      _showLoginProblem(_LoginProblem.from(e));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _showLoginProblem(_LoginProblem problem) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        icon: CircleAvatar(
+          radius: 26,
+          backgroundColor: problem.color.withValues(alpha: 0.12),
+          child: Icon(problem.icon, color: problem.color, size: 28),
+        ),
+        title: Text(problem.title, textAlign: TextAlign.center),
+        content: Text(problem.message, textAlign: TextAlign.center),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          if (problem.action == _LoginAction.register)
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                );
+              },
+              child: const Text('Register'),
+            ),
+          if (problem.action == _LoginAction.forgotPassword)
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => ForgotPasswordScreen()),
+                );
+              },
+              child: const Text('Forgot Password'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(problem.action == _LoginAction.none ? 'OK' : 'Try again'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -379,6 +380,122 @@ class _LoginScreenState extends State<LoginScreen> {
         borderRadius: BorderRadius.circular(16),
         borderSide: const BorderSide(color: Color(0xFFE11D48)),
       ),
+    );
+  }
+}
+
+
+enum _LoginAction { none, register, forgotPassword }
+
+/// A clear, user-facing explanation of why login failed.
+class _LoginProblem {
+  final String title;
+  final String message;
+  final IconData icon;
+  final Color color;
+  final _LoginAction action;
+
+  const _LoginProblem({
+    required this.title,
+    required this.message,
+    required this.icon,
+    required this.color,
+    this.action = _LoginAction.none,
+  });
+
+  static const _notFound = _LoginProblem(
+    title: 'Account not found',
+    message:
+        'No account is registered with this email. Check the email, or register a new account.',
+    icon: Icons.person_search_outlined,
+    color: Color(0xFF1E88E5),
+    action: _LoginAction.register,
+  );
+
+  static const _wrongPassword = _LoginProblem(
+    title: 'Incorrect password',
+    message:
+        'The password you entered is not correct. Try again, or reset it with Forgot Password.',
+    icon: Icons.lock_outline_rounded,
+    color: Color(0xFFE53935),
+    action: _LoginAction.forgotPassword,
+  );
+
+  static const _pending = _LoginProblem(
+    title: 'Waiting for approval',
+    message:
+        'Your registration was received and is waiting for admin approval. You can log in once it is approved.',
+    icon: Icons.hourglass_top_rounded,
+    color: Color(0xFFFB8C00),
+  );
+
+  static const _rejected = _LoginProblem(
+    title: 'Registration not approved',
+    message:
+        'Your registration was not approved. Please contact your administrator.',
+    icon: Icons.block_rounded,
+    color: Color(0xFF757575),
+  );
+
+  static const _offline = _LoginProblem(
+    title: 'No connection',
+    message:
+        'Cannot reach the server. Check mobile data or Wi-Fi and try again. If you are online, turn off Private DNS or any VPN / ad blocker.',
+    icon: Icons.wifi_off_rounded,
+    color: Color(0xFF546E7A),
+  );
+
+  factory _LoginProblem.from(Object error) {
+    if (error is LoginFailure) {
+      switch (error.code) {
+        case 'user_not_found':
+          return _notFound;
+        case 'wrong_password':
+          return _wrongPassword;
+        case 'pending_approval':
+          return _pending;
+        case 'account_rejected':
+          return _rejected;
+      }
+    }
+
+    final text = error.toString();
+    final lower = text.toLowerCase();
+
+    // Also understand the older server messages.
+    if (lower.contains('invalid email') || lower.contains('no account found')) {
+      return _notFound;
+    }
+    if (lower.contains('invalid password') ||
+        lower.contains('incorrect password') ||
+        lower.contains('password hash')) {
+      return _wrongPassword;
+    }
+    if (lower.contains('pending') || lower.contains('approval')) {
+      return _pending;
+    }
+    if (lower.contains('rejected') || lower.contains('not approved')) {
+      return _rejected;
+    }
+    if (lower.contains('failed host lookup') ||
+        lower.contains('socketexception') ||
+        lower.contains('socketfailed') ||
+        lower.contains('network is unreachable') ||
+        lower.contains('connection refused') ||
+        lower.contains('connection timed out') ||
+        lower.contains('clientexception')) {
+      return _offline;
+    }
+
+    final message = text
+        .replaceFirst('Exception: Login error: ', '')
+        .replaceFirst('Exception: ', '')
+        .trim();
+    return _LoginProblem(
+      title: 'Login failed',
+      message: message.isEmpty ? 'Something went wrong. Please try again.' : message,
+      icon: Icons.error_outline_rounded,
+      color: const Color(0xFFE53935),
     );
   }
 }

@@ -646,16 +646,15 @@ class IhmOfflineService {
     return _markerFromLocal(rows.first);
   }
 
+  /// Pin label: the checkpoint's number (S05 / V05), or just S / V when no
+  /// number has been entered. (Before, a Visual checkpoint without a number
+  /// got "V" + its internal id, e.g. V19876.)
   static String _stableLocalMarkerLabel(IhmCheckpoint checkpoint) {
     final code = checkpoint.sampleNo.trim();
-    if (checkpoint.isSample && code.isNotEmpty) return code;
-    if (checkpoint.isVisual &&
-        code.toUpperCase().startsWith('V') &&
-        code.length > 1) {
-      return code;
-    }
-    if (checkpoint.isVisual) return 'V${checkpoint.id}';
-    return code;
+    if (code.isNotEmpty) return code;
+    if (checkpoint.isVisual) return 'V';
+    if (checkpoint.isSample) return 'S';
+    return '';
   }
 
   static Future<void> deleteMarker(IhmMarker marker) async {
@@ -703,6 +702,9 @@ class IhmOfflineService {
     }
 
     if (await isOnline) {
+      // Send queued offline changes (uploads, report-image selection) first,
+      // so the server list does not undo them.
+      await syncPendingIhmData();
       List<IhmSamplingPhoto> photos;
       final fetchedAt = DateTime.now();
       try {
@@ -824,6 +826,81 @@ class IhmOfflineService {
     return _photoFromLocal(rows.first);
   }
 
+  /// Saves which photos (max 2) appear in the report for a checkpoint.
+  /// Online it is saved on the server straight away; offline (or when a
+  /// selected photo has not uploaded yet) it is saved on the phone and sent
+  /// on the next sync.
+  static Future<void> saveAppendixThreeSelection({
+    required IhmCheckpoint checkpoint,
+    required List<int> photoIds,
+  }) async {
+    if (kIsWeb) {
+      await ApiService.saveAppendixThreeSelection(
+        checkpointId: checkpoint.id,
+        photoIds: photoIds,
+      );
+      return;
+    }
+
+    final db = await DatabaseHelper.instance.database;
+    final now = DateTime.now().toIso8601String();
+
+    Future<void> saveLocally() async {
+      await db.transaction((txn) async {
+        await txn.update(
+          'ihm_sampling_photos',
+          {'showInAppendixThree': 0, 'appendixThreeSortOrder': 0},
+          where: 'ihmCheckpointId = ?',
+          whereArgs: [checkpoint.id],
+        );
+        for (var i = 0; i < photoIds.length; i++) {
+          await txn.update(
+            'ihm_sampling_photos',
+            {
+              'showInAppendixThree': 1,
+              'appendixThreeSortOrder': i + 1,
+              'updatedAt': now,
+            },
+            where: 'id = ?',
+            whereArgs: [photoIds[i]],
+          );
+        }
+      });
+    }
+
+    final allUploaded = photoIds.every((id) => id > 0);
+    if (allUploaded && await isOnline) {
+      try {
+        final saved = await ApiService.saveAppendixThreeSelection(
+          checkpointId: checkpoint.id,
+          photoIds: photoIds,
+        );
+        await saveLocally();
+        try {
+          await _cachePhotos(checkpoint, saved);
+        } catch (_) {}
+        return;
+      } catch (error) {
+        debugPrint('[IHM] report image selection queued offline: $error');
+      }
+    }
+
+    await saveLocally();
+    // Only the latest selection matters.
+    await db.delete(
+      'ihm_sync_queue',
+      where: "entityType = 'appendixSelection' AND entityLocalId = ? AND status IN (0, 2)",
+      whereArgs: [checkpoint.id],
+    );
+    await _enqueue(
+      entityType: 'appendixSelection',
+      entityLocalId: checkpoint.id,
+      operation: 'update',
+      payload: {'checkpointId': checkpoint.id},
+    );
+    await syncPendingIhmData();
+  }
+
   static Future<void> deleteCheckpointPhoto(IhmSamplingPhoto photo) async {
     if (kIsWeb) {
       await ApiService.deleteCheckpointPhoto(photo.id);
@@ -929,7 +1006,11 @@ class IhmOfflineService {
       final queue = await db.query(
         'ihm_sync_queue',
         where: 'status IN (0, 2)',
-        orderBy: "CASE WHEN entityType = 'photo' THEN 1 ELSE 0 END, id ASC",
+        // Photo uploads before report-image selections, so selected photos
+        // taken offline already have their server ids.
+        orderBy:
+            "CASE WHEN entityType = 'photo' THEN 1 "
+            "WHEN entityType = 'appendixSelection' THEN 2 ELSE 0 END, id ASC",
       );
       final total = queue.length;
       var processed = 0;
@@ -1330,6 +1411,31 @@ class IhmOfflineService {
       return;
     }
 
+    if (entityType == 'appendixSelection') {
+      final checkpointId = _int(payload['checkpointId']);
+      final rows = await db.query(
+        'ihm_sampling_photos',
+        columns: ['id', 'serverId'],
+        where: 'ihmCheckpointId = ? AND deleted = 0 AND showInAppendixThree = 1',
+        whereArgs: [checkpointId],
+        orderBy: 'appendixThreeSortOrder ASC, id ASC',
+      );
+      final serverIds = <int>[];
+      for (final row in rows) {
+        final serverId = _int(row['serverId']);
+        if (serverId <= 0) {
+          // Photo not uploaded yet: retry on the next sync.
+          throw Exception('Selected photo ${row['id']} is not uploaded yet.');
+        }
+        serverIds.add(serverId);
+      }
+      await ApiService.saveAppendixThreeSelection(
+        checkpointId: checkpointId,
+        photoIds: serverIds,
+      );
+      return;
+    }
+
     if (entityType == 'photo') {
       final localId = _int(payload['localId']);
       if (operation == 'delete') {
@@ -1455,16 +1561,32 @@ class IhmOfflineService {
         );
       }
 
+      // Keep a report-image selection made offline: the upload response
+      // does not know about it yet (a queued selection is sent next).
+      final localRow = await txn.query(
+        'ihm_sampling_photos',
+        columns: ['showInAppendixThree', 'appendixThreeSortOrder'],
+        where: 'id = ?',
+        whereArgs: [localId],
+        limit: 1,
+      );
+      final values = uploaded.toLocalMap(
+        surveyJobId: checkpoint.surveyJobId,
+        checkpointId: checkpoint.id,
+        areaId: checkpoint.ihmAreaId,
+        localId: targetId,
+        localFilePath: localPath,
+        synced: 1,
+      );
+      if (localRow.isNotEmpty && _int(localRow.first['showInAppendixThree']) == 1) {
+        values['showInAppendixThree'] = 1;
+        values['appendixThreeSortOrder'] =
+            _int(localRow.first['appendixThreeSortOrder']);
+      }
+
       await txn.update(
         'ihm_sampling_photos',
-        uploaded.toLocalMap(
-          surveyJobId: checkpoint.surveyJobId,
-          checkpointId: checkpoint.id,
-          areaId: checkpoint.ihmAreaId,
-          localId: targetId,
-          localFilePath: localPath,
-          synced: 1,
-        ),
+        values,
         where: 'id = ?',
         whereArgs: [localId],
       );
@@ -1879,6 +2001,12 @@ class IhmOfflineService {
     });
   }
 
+  // Older app versions labelled offline Visual pins "V<checkpoint id>".
+  static String? _cleanMarkerLabel(String? label, int checkpointId) {
+    if (label == null || checkpointId <= 0) return label;
+    return label.trim().toUpperCase() == 'V$checkpointId' ? 'V' : label;
+  }
+
   static IhmMarker _markerFromLocal(Map<String, Object?> row) {
     return IhmMarker(
       id: _int(row['id']),
@@ -1890,7 +2018,10 @@ class IhmOfflineService {
       imagePath: row['imagePath']?.toString() ?? '',
       xPercent: _double(row['xPercent']),
       yPercent: _double(row['yPercent']),
-      markerLabel: row['markerLabel']?.toString(),
+      markerLabel: _cleanMarkerLabel(
+        row['markerLabel']?.toString(),
+        _int(row['ihmCheckpointId']),
+      ),
     );
   }
 
