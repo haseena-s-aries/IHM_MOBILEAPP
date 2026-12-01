@@ -353,6 +353,10 @@ class IhmSamplingPhoto {
   final int? appendixThreeWidth;
   final int? appendixThreeHeight;
 
+  /// Quarter turns (clockwise) to show on top of the image while rotations
+  /// are waiting to be applied by the server. Phone-only, never sent.
+  final int localTurns;
+
   IhmSamplingPhoto({
     required this.id,
     required this.filePath,
@@ -364,6 +368,7 @@ class IhmSamplingPhoto {
     this.appendixThreeEditedLocalFilePath,
     this.appendixThreeWidth,
     this.appendixThreeHeight,
+    this.localTurns = 0,
   });
 
   factory IhmSamplingPhoto.fromJson(Map<String, dynamic> json) {
