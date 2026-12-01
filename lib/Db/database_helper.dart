@@ -32,7 +32,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 14,
+      version: 15,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -234,6 +234,17 @@ class DatabaseHelper {
 
     if (oldVersion < 13) {
       await _movePendingIhmPhotosToNegativeIds(db);
+    }
+
+    if (oldVersion < 15) {
+      // Quarter turns shown on top of the local image while a rotation is
+      // waiting for the server (makes rotate instant).
+      await _addColumnIfMissing(
+        db,
+        tableName: 'ihm_sampling_photos',
+        columnName: 'appendixThreeLocalTurns',
+        definition: 'INTEGER DEFAULT 0',
+      );
     }
 
     if (oldVersion < 14) {
@@ -502,6 +513,7 @@ class DatabaseHelper {
         appendixThreeEditedLocalFilePath TEXT,
         appendixThreeWidth INTEGER,
         appendixThreeHeight INTEGER,
+        appendixThreeLocalTurns INTEGER DEFAULT 0,
         deleted INTEGER DEFAULT 0,
         synced INTEGER DEFAULT 1,
         updatedAt TEXT

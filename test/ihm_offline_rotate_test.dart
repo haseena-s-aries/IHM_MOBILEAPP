@@ -43,11 +43,14 @@ void main() {
     // Offline: take, tick and rotate twice.
     final photo = await IhmOfflineService.saveCheckpointPhoto(checkpoint: cp, fileBytes: jpeg, fileName: 'a.jpg');
     await IhmOfflineService.saveAppendixThreeSelection(checkpoint: cp, photoIds: [photo.id]);
+    final watch = Stopwatch()..start();
     var rotated = await IhmOfflineService.rotateAppendixThreeImage(photo);
-    expect([rotated.appendixThreeWidth, rotated.appendixThreeHeight], [20, 40]);
+    expect(rotated.localTurns, 1);
     rotated = await IhmOfflineService.rotateAppendixThreeImage(rotated);
-    expect([rotated.appendixThreeWidth, rotated.appendixThreeHeight], [40, 20]);
-    expect(File(rotated.appendixThreeEditedLocalFilePath!).existsSync(), isTrue);
+    expect(rotated.localTurns, 2);
+    watch.stop();
+    // Instant: no image decoding/encoding on the phone.
+    expect(watch.elapsedMilliseconds, lessThan(1000));
 
     // Online: sync.
     online = true;
@@ -74,15 +77,24 @@ void main() {
           'appendixThreeWidth': w, 'appendixThreeHeight': h,
         }), 200);
       }
+      if (p.startsWith('/uploads/a3/')) {
+        calls.add('download $p');
+        return http.Response.bytes(jpeg, 200);
+      }
       return http.Response('[]', 200);
     });
     await http.runWithClient(() => IhmOfflineService.syncPendingIhmData(), () => client);
 
-    expect(calls, ['upload', 'select [900]', 'rotate 900', 'rotate 900']);
+    expect(calls, [
+      'upload', 'select [900]', 'rotate 900', 'rotate 900',
+      'download /uploads/a3/r2.jpg',
+    ]);
     final row = (await db.query('ihm_sampling_photos', where: 'id = 900')).single;
     expect(row['appendixThreeEditedFilePath'], '/uploads/a3/r2.jpg');
     expect(row['showInAppendixThree'], 1);
     expect(row['synced'], 1);
+    // Server image downloaded, so the on-screen turn count is back to 0.
+    expect(row['appendixThreeLocalTurns'], 0);
     expect(File(row['appendixThreeEditedLocalFilePath'] as String).existsSync(), isTrue);
   });
 }

@@ -1619,6 +1619,7 @@ class _ImagesTabState extends State<_ImagesTab> {
       appendixThreeEditedLocalFilePath: p.appendixThreeEditedLocalFilePath,
       appendixThreeWidth: p.appendixThreeWidth,
       appendixThreeHeight: p.appendixThreeHeight,
+      localTurns: p.localTurns,
     );
   }
 
@@ -2024,7 +2025,10 @@ class _ImagesTabState extends State<_ImagesTab> {
       height: double.infinity,
       color: _c.bgCardAlt,
       alignment: Alignment.center,
-      child: imageWidget,
+      // Rotations still waiting for the server are shown instantly.
+      child: photo.localTurns % 4 == 0
+          ? imageWidget
+          : RotatedBox(quarterTurns: photo.localTurns % 4, child: imageWidget),
     );
   }
 
