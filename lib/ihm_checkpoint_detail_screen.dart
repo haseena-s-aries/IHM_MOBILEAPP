@@ -1605,6 +1605,22 @@ class _ImagesTabState extends State<_ImagesTab> {
   bool loading = true;
   bool uploading = false;
   bool _online = false;
+  final Set<int> _rotating = {};
+
+  IhmSamplingPhoto _withSelection(IhmSamplingPhoto p, bool selected, int order) {
+    return IhmSamplingPhoto(
+      id: p.id,
+      filePath: p.filePath,
+      localFilePath: p.localFilePath,
+      caption: p.caption,
+      showInAppendixThree: selected,
+      appendixThreeSortOrder: order,
+      appendixThreeEditedFilePath: p.appendixThreeEditedFilePath,
+      appendixThreeEditedLocalFilePath: p.appendixThreeEditedLocalFilePath,
+      appendixThreeWidth: p.appendixThreeWidth,
+      appendixThreeHeight: p.appendixThreeHeight,
+    );
+  }
 
   _TC get _c => widget.isDark ? _TC.dark : _TC.light;
 
@@ -1787,42 +1803,63 @@ class _ImagesTabState extends State<_ImagesTab> {
       selectedIds.add(photo.id);
     }
 
+    // Show the tick immediately; saving happens on the phone and the
+    // server is updated in the background (also works offline).
+    final previous = List<IhmSamplingPhoto>.from(photos);
+    setState(() {
+      photos = photos.map((p) {
+        final index = selectedIds.indexOf(p.id);
+        return _withSelection(p, index >= 0, index >= 0 ? index + 1 : 0);
+      }).toList();
+    });
+
     try {
-      // Works offline too: saved on the phone and sent on the next sync.
       await IhmOfflineService.saveAppendixThreeSelection(
         checkpoint: widget.checkpoint,
         photoIds: selectedIds,
       );
     } catch (error) {
       if (!mounted) return;
+      setState(() => photos = previous);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
           content: Text('Could not save selection: $error'),
         ),
       );
-      return;
     }
-
-    if (!mounted) return;
-    await _loadPhotos();
   }
 
+  /// Rotates 90° clockwise on the phone right away (online or offline);
+  /// the server copy is updated in the background.
   Future<void> _editAppendixThreeImage(IhmSamplingPhoto photo) async {
-    if (!await IhmOfflineService.isOnline || photo.id <= 0) {
+    if (_rotating.contains(photo.id)) return;
+    setState(() => _rotating.add(photo.id));
+    try {
+      final rotated = await IhmOfflineService.rotateAppendixThreeImage(photo);
+      if (!mounted) return;
+      setState(() {
+        photos = photos
+            .map((p) => p.id == photo.id
+                ? _withSelection(
+                    rotated,
+                    p.showInAppendixThree,
+                    p.appendixThreeSortOrder,
+                  )
+                : p)
+            .toList();
+      });
+    } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text('Rotate needs internet. Try again after syncing.'),
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
         ),
       );
-      return;
+    } finally {
+      if (mounted) setState(() => _rotating.remove(photo.id));
     }
-    await ApiService.rotateAppendixThreeImage(photoId: photo.id);
-
-    if (!mounted) return;
-    await _loadPhotos();
   }
 
   void _showImageOptions() {
@@ -2119,11 +2156,20 @@ class _ImagesTabState extends State<_ImagesTab> {
                                 shape: const CircleBorder(),
                                 child: IconButton(
                                   tooltip: 'Rotate image',
-                                  icon: const Icon(
-                                    Icons.rotate_right,
-                                    color: Colors.white,
-                                    size: 21,
-                                  ),
+                                  icon: _rotating.contains(photo.id)
+                                      ? const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.rotate_right,
+                                          color: Colors.white,
+                                          size: 21,
+                                        ),
                                   onPressed: () =>
                                       _editAppendixThreeImage(photo),
                                 ),

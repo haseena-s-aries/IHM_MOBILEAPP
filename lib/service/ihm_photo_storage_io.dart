@@ -57,3 +57,8 @@ Future<bool> ihmLocalFileHasContent(String path) async {
   if (!await file.exists()) return false;
   return await file.length() > 0;
 }
+
+Future<void> deleteIhmLocalFile(String path) async {
+  final file = File(path);
+  if (await file.exists()) await file.delete();
+}
