@@ -901,12 +901,19 @@ class _AreaTabState extends State<_AreaTab> {
         // When online and no layout is cached yet, keep the loader visible
         // instead of drawing pins on an empty placeholder; the network
         // request below will download and show the layout.
-        final showCached =
-            layouts.isNotEmpty || (!online && cachedMarkers.isNotEmpty);
-        if (mounted && seq == _loadSeq && showCached) {
-          final cachedPath = layouts.isNotEmpty
-              ? layouts.first.filePath
-              : cachedMarkers.first.imagePath;
+        // Only this area's own layout is used (the same rule as the web):
+        // never borrow the image of a marker from another area.
+        if (mounted && seq == _loadSeq && layouts.isEmpty && !online) {
+          setState(() {
+            layoutImages = const [];
+            imagePath = null;
+            markers = const [];
+            _online = online;
+            loading = false;
+          });
+        }
+        if (mounted && seq == _loadSeq && layouts.isNotEmpty) {
+          final cachedPath = layouts.first.filePath;
           setState(() {
             layoutImages = layouts;
             imagePath = cachedPath;
@@ -941,9 +948,9 @@ class _AreaTabState extends State<_AreaTab> {
         layoutImages = layouts;
         layoutError = loadError;
         _online = online;
-        imagePath = layouts.isNotEmpty
-            ? layouts.first.filePath
-            : (jobMarkers.isNotEmpty ? jobMarkers.first.imagePath : null);
+        // No layout for this area: show "No layout" instead of another
+        // area's image taken from the first marker of the job.
+        imagePath = layouts.isNotEmpty ? layouts.first.filePath : null;
         markers = _dedupeMarkers(jobMarkers);
         loading = false;
       });
@@ -1093,6 +1100,28 @@ class _AreaTabState extends State<_AreaTab> {
     }
   }
 
+  // The current checkpoint's pin shows its number as it is now (S05 / V05,
+  // or just S / V); other pins use their saved label.
+  String _pinLabel(IhmMarker marker) {
+    if (marker.ihmCheckpointId == widget.checkpoint.id) {
+      final code = widget.checkpoint.sampleNo.trim();
+      if (code.isNotEmpty) return code;
+      if (widget.checkpoint.isVisual) return 'V';
+      if (widget.checkpoint.isSample) return 'S';
+    }
+    return marker.markerLabel ?? '';
+  }
+
+  String? get _layoutCaption {
+    final layout = _layoutForPath(imagePath);
+    if (layout == null) return null;
+    final type = layout.isCommon
+        ? 'GA'
+        : (layout.ihmAreaId == null ? 'Machinery' : 'Area');
+    final name = layout.originalFileName.trim();
+    return name.isEmpty || name == 'Layout' ? type : '$type · $name';
+  }
+
   List<IhmMarker> get _visibleMarkers => _dedupeMarkers(
     markers
         .where(
@@ -1118,7 +1147,7 @@ class _AreaTabState extends State<_AreaTab> {
             const SizedBox(height: 12),
             Text(
               layoutError == null
-                  ? 'No layout uploaded for this job.'
+                  ? 'No layout uploaded for this area.'
                   : 'Unable to load layout attachments.',
               style: TextStyle(color: _c.textSecond, fontSize: 14),
             ),
@@ -1249,7 +1278,7 @@ class _AreaTabState extends State<_AreaTab> {
                                   await _deleteMarker(marker);
                                 },
                                 child: _GooglePin(
-                                  label: marker.markerLabel ?? '',
+                                  label: _pinLabel(marker),
                                   active:
                                       marker.ihmCheckpointId ==
                                       widget.checkpoint.id,
@@ -1269,6 +1298,51 @@ class _AreaTabState extends State<_AreaTab> {
                             alignment: Alignment.center,
                             child: const CircularProgressIndicator(
                               color: _A.accent,
+                            ),
+                          ),
+                        ),
+                      ),
+
+                    if (_layoutCaption != null)
+                      Positioned(
+                        top: 12,
+                        left: 12,
+                        right: 72,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: IgnorePointer(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withOpacity(0.55),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.layers_outlined,
+                                    color: Colors.white,
+                                    size: 14,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      _layoutCaption!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -1713,16 +1787,38 @@ class _ImagesTabState extends State<_ImagesTab> {
       selectedIds.add(photo.id);
     }
 
-    await ApiService.saveAppendixThreeSelection(
-      checkpointId: widget.checkpoint.id,
-      photoIds: selectedIds,
-    );
+    try {
+      // Works offline too: saved on the phone and sent on the next sync.
+      await IhmOfflineService.saveAppendixThreeSelection(
+        checkpoint: widget.checkpoint,
+        photoIds: selectedIds,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Could not save selection: $error'),
+        ),
+      );
+      return;
+    }
 
     if (!mounted) return;
     await _loadPhotos();
   }
 
   Future<void> _editAppendixThreeImage(IhmSamplingPhoto photo) async {
+    if (!await IhmOfflineService.isOnline || photo.id <= 0) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Rotate needs internet. Try again after syncing.'),
+        ),
+      );
+      return;
+    }
     await ApiService.rotateAppendixThreeImage(photoId: photo.id);
 
     if (!mounted) return;
