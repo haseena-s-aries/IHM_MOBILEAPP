@@ -2318,7 +2318,9 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
       headers: await _authHeaders(),
     );
 
-    if (res.statusCode != 200) {
+    // 404: already removed on the server (e.g. from the web) - nothing left
+    // to delete.
+    if (res.statusCode != 200 && res.statusCode != 404) {
       throw Exception(res.body);
     }
   }
