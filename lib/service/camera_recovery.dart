@@ -50,8 +50,8 @@ class CameraRecovery {
 
   /// Call once at app start. Saves any photo that was lost because the app
   /// was closed while the camera was open.
-  static Future<void> recoverLostPhotos() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  static Future<IhmCheckpoint?> recoverLostPhotos() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
 
     try {
       final response = await ImagePicker().retrieveLostData();
@@ -59,10 +59,10 @@ class CameraRecovery {
       final saved = prefs.getString(_prefsKey);
 
       if (response.isEmpty) {
-        // Nothing to recover. Drop a stale marker from a camera session that
-        // ended normally but was not cleared.
-        if (saved != null) await prefs.remove(_prefsKey);
-        return;
+        // Keep the checkpoint marker. Android can make the lost camera result
+        // available shortly after the first Flutter frame is restored.
+        debugPrint('[Camera recovery] no lost camera result yet');
+        return null;
       }
 
       final files = <XFile>[
@@ -76,8 +76,9 @@ class CameraRecovery {
             '[Camera recovery] camera error: ${response.exception?.message}',
           );
         }
-        await prefs.remove(_prefsKey);
-        return;
+        // Keep the marker so a retry can associate a delayed result with the
+        // original checkpoint.
+        return null;
       }
 
       final data = jsonDecode(saved) as Map<String, dynamic>;
@@ -89,7 +90,7 @@ class CameraRecovery {
       );
       if (checkpoint.id <= 0 || checkpoint.surveyJobId <= 0) {
         await prefs.remove(_prefsKey);
-        return;
+        return null;
       }
 
       var savedCount = 0;
@@ -123,9 +124,12 @@ class CameraRecovery {
               ? 'Camera photo saved to $label.'
               : '$savedCount camera photos saved to $label.',
         );
+        return checkpoint;
       }
+      return null;
     } catch (error) {
       debugPrint('[Camera recovery] failed: $error');
+      return null;
     }
   }
 

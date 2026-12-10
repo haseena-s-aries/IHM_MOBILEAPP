@@ -61,12 +61,14 @@ class IhmCheckpointDetailScreen extends StatefulWidget {
   final IhmCheckpoint checkpoint;
   final String? displayLabel;
   final bool isDark;
+  final int initialTabIndex;
 
   const IhmCheckpointDetailScreen({
     super.key,
     required this.checkpoint,
     this.displayLabel,
     this.isDark = true,
+    this.initialTabIndex = 0,
   });
 
   @override
@@ -223,6 +225,7 @@ class _IhmCheckpointDetailScreenState extends State<IhmCheckpointDetailScreen> {
       onWillPop: _returnToAreaScreen,
       child: DefaultTabController(
         length: 3,
+        initialIndex: widget.initialTabIndex.clamp(0, 2).toInt(),
         child: Scaffold(
           backgroundColor: _c.bgDark,
           appBar: AppBar(
@@ -940,7 +943,18 @@ class _AreaTabState extends State<_AreaTab> {
     try {
       final result = await IhmOfflineService.getMarkers(jobId, areaId);
 
-      final jobMarkers = result.where((m) => m.surveyJobId == jobId).toList();
+      // The local database is authoritative for offline edits.  The server
+      // response can still contain the previous coordinates until the queue
+      // finishes syncing, so append fresh local rows last before deduping.
+      final localMarkers = !kIsWeb
+          ? await IhmOfflineService.getLocalMarkers(jobId)
+          : const <IhmMarker>[];
+      final jobMarkers = [
+        ...result.where((m) => m.surveyJobId == jobId),
+        ...localMarkers.where(
+          (m) => m.surveyJobId == jobId && m.ihmAreaId == areaId,
+        ),
+      ];
 
       if (!mounted || seq != _loadSeq) return;
 
@@ -975,10 +989,10 @@ class _AreaTabState extends State<_AreaTab> {
       }
 
       final key = '$checkpointId|${_normalizeMarkerPath(marker.imagePath)}';
-      final existing = byCheckpointAndImage[key];
-      if (existing == null || marker.id > existing.id) {
-        byCheckpointAndImage[key] = marker;
-      }
+      // Keep the last occurrence.  A locally edited marker keeps the same
+      // database id, so comparing ids would retain the stale marker and hide
+      // the newly saved coordinates in offline mode.
+      byCheckpointAndImage[key] = marker;
     }
 
     return [...byCheckpointAndImage.values, ...withoutCheckpoint];

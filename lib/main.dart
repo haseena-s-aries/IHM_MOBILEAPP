@@ -6,6 +6,8 @@ import 'package:Auras/network/http_override_initilalizer.dart';
 import 'package:Auras/screen/screen/admin_dashboard_screen.dart';
 import 'package:Auras/screen/screen/assigned_reports_screen.dart';
 import 'package:Auras/screen/screen/dashboard_screen.dart';
+import 'package:Auras/ihm_checkpoint_detail_screen.dart';
+import 'package:Auras/ihm_area.dart';
 import 'package:Auras/screen/screen/landing_screen.dart';
 import 'package:Auras/screen/screen/login_screen.dart';
 import 'package:Auras/screen/screen/register_screen.dart';
@@ -111,7 +113,36 @@ void main() async {
   // Save any checkpoint photo that was lost because Android closed the app
   // while the camera was open.
   if (isLoggedIn && token.isNotEmpty) {
-    unawaited(CameraRecovery.recoverLostPhotos());
+    unawaited(_recoverLostCameraPhoto());
+  }
+}
+
+Future<void> _recoverLostCameraPhoto() async {
+  IhmCheckpoint? checkpoint;
+  for (var attempt = 0; attempt < 3 && checkpoint == null; attempt++) {
+    if (attempt > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+    }
+    checkpoint = await CameraRecovery.recoverLostPhotos();
+  }
+  if (checkpoint == null) return;
+  final recoveredCheckpoint = checkpoint;
+
+  for (var attempt = 0; attempt < 10; attempt++) {
+    final navigator = appNavigatorKey.currentState;
+    if (navigator != null) {
+      navigator.push(
+        MaterialPageRoute(
+          builder: (_) => IhmCheckpointDetailScreen(
+            checkpoint: recoveredCheckpoint,
+            displayLabel: recoveredCheckpoint.sampleNo,
+            initialTabIndex: 2,
+          ),
+        ),
+      );
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 300));
   }
 }
 
