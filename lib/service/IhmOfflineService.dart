@@ -480,8 +480,9 @@ class IhmOfflineService {
 
     if (await isOnline) {
       try {
+        final fetchedAt = DateTime.now();
         final markers = await ApiService.fetchIhmMarkers(jobId);
-        await _cacheMarkers(jobId, markers);
+        await _cacheMarkers(jobId, markers, listFetchedAt: fetchedAt);
         await syncPendingIhmData();
       } catch (_) {}
     }
@@ -1245,8 +1246,9 @@ class IhmOfflineService {
 
     final markerTask = () async {
       try {
+        final fetchedAt = DateTime.now();
         final markers = await ApiService.fetchIhmMarkers(job.id);
-        await _cacheMarkers(job.id, markers);
+        await _cacheMarkers(job.id, markers, listFetchedAt: fetchedAt);
       } catch (error) {
         failures.add('Markers: $error');
       }
@@ -1648,8 +1650,28 @@ class IhmOfflineService {
     }
   }
 
-  static Future<void> _cacheMarkers(int jobId, List<IhmMarker> markers) async {
+  /// Stores the job's markers from the server. [markers] is the server's
+  /// complete list for the job, so synced markers it no longer contains
+  /// (removed on the web or another phone) are removed here too. Offline
+  /// changes not sent yet, and rows changed after [listFetchedAt], are kept.
+  static Future<void> _cacheMarkers(
+    int jobId,
+    List<IhmMarker> markers, {
+    DateTime? listFetchedAt,
+  }) async {
     final db = await DatabaseHelper.instance.database;
+
+    final serverIds = markers.map((m) => m.id).where((id) => id > 0).toList();
+    final cutoff = (listFetchedAt ?? DateTime.now()).toIso8601String();
+    await db.delete(
+      'ihm_markers',
+      where:
+          'surveyJobId = ? AND synced = 1 AND serverId > 0 '
+          'AND (updatedAt IS NULL OR updatedAt < ?)'
+          '${serverIds.isEmpty ? '' : ' AND serverId NOT IN (${serverIds.map((_) => '?').join(',')})'}',
+      whereArgs: [jobId, cutoff, ...serverIds],
+    );
+
     for (final marker in markers) {
       if (marker.id <= 0) continue;
 
