@@ -40,6 +40,18 @@ class CameraRecovery {
     }
   }
 
+  /// True while a camera capture was started and not finished (the app may
+  /// have been closed by Android during it).
+  static Future<bool> hasPendingCapture() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.containsKey(_prefsKey);
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Call when the camera returned normally (photo taken or cancelled).
   static Future<void> clear() async {
     try {

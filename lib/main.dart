@@ -8,6 +8,7 @@ import 'package:Auras/screen/screen/assigned_reports_screen.dart';
 import 'package:Auras/screen/screen/dashboard_screen.dart';
 import 'package:Auras/ihm_checkpoint_detail_screen.dart';
 import 'package:Auras/ihm_area.dart';
+import 'package:Auras/service/IhmOfflineService.dart';
 import 'package:Auras/screen/screen/landing_screen.dart';
 import 'package:Auras/screen/screen/login_screen.dart';
 import 'package:Auras/screen/screen/register_screen.dart';
@@ -108,13 +109,46 @@ void main() async {
     initialScreen = const LoginScreen();
   }
 
-  runApp(MyApp(startScreen: initialScreen, isDarkMode: isDarkMode));
+  // Android may close the app while the camera is open. Recover that photo
+  // BEFORE the first screen is shown, and open straight on the checkpoint's
+  // Images tab (the dashboard stays underneath for the back button), so the
+  // user never lands on the dashboard after taking a photo.
+  IhmCheckpoint? resumeCheckpoint;
+  if (isLoggedIn &&
+      token.isNotEmpty &&
+      initialScreen is! LoginScreen &&
+      await CameraRecovery.hasPendingCapture()) {
+    resumeCheckpoint = await _recoverCameraPhotoBeforeLaunch();
+  }
+
+  runApp(
+    MyApp(
+      startScreen: initialScreen,
+      isDarkMode: isDarkMode,
+      resumeCheckpoint: resumeCheckpoint,
+    ),
+  );
 
   // Save any checkpoint photo that was lost because Android closed the app
-  // while the camera was open.
-  if (isLoggedIn && token.isNotEmpty) {
+  // while the camera was open (backup for a result Android delivers late).
+  if (isLoggedIn && token.isNotEmpty && resumeCheckpoint == null) {
     unawaited(_recoverLostCameraPhoto());
   }
+}
+
+/// Recovers a camera photo lost when Android closed the app, before the UI
+/// starts. Returns the full checkpoint to reopen, or null.
+Future<IhmCheckpoint?> _recoverCameraPhotoBeforeLaunch() async {
+  IhmCheckpoint? recovered;
+  for (var attempt = 0; attempt < 3 && recovered == null; attempt++) {
+    if (attempt > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    }
+    recovered = await CameraRecovery.recoverLostPhotos();
+  }
+  if (recovered == null) return null;
+  // Use the complete checkpoint saved on the phone when available.
+  return await IhmOfflineService.getLocalCheckpoint(recovered.id) ?? recovered;
 }
 
 Future<void> _recoverLostCameraPhoto() async {
@@ -150,7 +184,15 @@ class MyApp extends StatelessWidget {
   final Widget startScreen;
   final bool isDarkMode;
 
-  const MyApp({super.key, required this.startScreen, required this.isDarkMode});
+  /// Checkpoint to reopen on its Images tab after a recovered camera photo.
+  final IhmCheckpoint? resumeCheckpoint;
+
+  const MyApp({
+    super.key,
+    required this.startScreen,
+    required this.isDarkMode,
+    this.resumeCheckpoint,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -181,7 +223,25 @@ class MyApp extends StatelessWidget {
               useMaterial3: true,
             ),
             navigatorKey: appNavigatorKey,
-            home: startScreen,
+            // Flutter allows either home or onGenerateInitialRoutes.
+            home: resumeCheckpoint == null ? startScreen : null,
+            onGenerateRoute: resumeCheckpoint == null
+                ? null
+                : (settings) => settings.name == Navigator.defaultRouteName
+                    ? MaterialPageRoute(builder: (_) => startScreen)
+                    : null,
+            onGenerateInitialRoutes: resumeCheckpoint == null
+                ? null
+                : (_) => [
+                    MaterialPageRoute(builder: (_) => startScreen),
+                    MaterialPageRoute(
+                      builder: (_) => IhmCheckpointDetailScreen(
+                        checkpoint: resumeCheckpoint!,
+                        displayLabel: resumeCheckpoint!.sampleNo,
+                        initialTabIndex: 2,
+                      ),
+                    ),
+                  ],
             routes: {
               '/login': (context) => const LoginScreen(),
               '/register': (context) => const RegisterScreen(),

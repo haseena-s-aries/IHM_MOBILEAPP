@@ -559,7 +559,40 @@ class IhmOfflineService {
       orderBy: 'id ASC',
     );
 
-    return rows.map(_markerFromLocal).toList();
+    // Older versions could keep two copies of one server marker (the copy
+    // made on this phone and a downloaded copy). Keep one per server marker,
+    // preferring an unsynced local edit, then the most recent change.
+    int rank(Map<String, Object?> row) => _int(row['synced']) == 0 ? 1 : 0;
+    String changed(Map<String, Object?> row) =>
+        row['updatedAt']?.toString() ?? '';
+    bool better(Map<String, Object?> a, Map<String, Object?> b) {
+      if (rank(a) != rank(b)) return rank(a) > rank(b);
+      final byTime = changed(a).compareTo(changed(b));
+      if (byTime != 0) return byTime > 0;
+      return _int(a['id']) > _int(b['id']);
+    }
+
+    final byServerId = <int, Map<String, Object?>>{};
+    final localOnly = <Map<String, Object?>>[];
+    for (final row in rows) {
+      final serverId = _int(row['serverId']);
+      if (serverId <= 0) {
+        localOnly.add(row);
+        continue;
+      }
+      final current = byServerId[serverId];
+      if (current == null || better(row, current)) byServerId[serverId] = row;
+    }
+
+    // Most recent last: the Area tab keeps the last marker per checkpoint.
+    final kept = [...byServerId.values, ...localOnly]
+      ..sort((a, b) {
+        if (rank(a) != rank(b)) return rank(a) - rank(b);
+        final byTime = changed(a).compareTo(changed(b));
+        if (byTime != 0) return byTime;
+        return _int(a['id']) - _int(b['id']);
+      });
+    return kept.map(_markerFromLocal).toList();
   }
 
   static Future<IhmMarker> saveMarker({
@@ -614,13 +647,29 @@ class IhmOfflineService {
 
     final int localId;
     if (existing.isNotEmpty) {
-      localId = _int(existing.first['id']);
+      // Move every copy of this marker (an older version could keep two),
+      // so the position shown is always the new one; then drop the extra
+      // copies that are only cached server data.
+      final ids = existing.map((row) => _int(row['id'])).toList()..sort();
+      localId = ids.last;
       await db.update(
         'ihm_markers',
         values,
-        where: 'id = ?',
-        whereArgs: [localId],
+        where: 'id IN (${ids.map((_) => '?').join(',')})',
+        whereArgs: ids,
       );
+      for (final id in ids.where((id) => id != localId)) {
+        final pending = await db.query(
+          'ihm_sync_queue',
+          columns: ['id'],
+          where: "entityType = 'marker' AND entityLocalId = ? AND status IN (0, 2, -1)",
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (pending.isEmpty) {
+          await db.delete('ihm_markers', where: 'id = ?', whereArgs: [id]);
+        }
+      }
     } else {
       localId = await db.insert('ihm_markers', {
         'surveyJobId': checkpoint.surveyJobId,
@@ -681,8 +730,9 @@ class IhmOfflineService {
         'synced': 0,
         'updatedAt': DateTime.now().toIso8601String(),
       },
-      where: 'id = ?',
-      whereArgs: [marker.id],
+      // Also any other copy of the same server marker.
+      where: serverId > 0 ? 'id = ? OR serverId = ?' : 'id = ?',
+      whereArgs: serverId > 0 ? [marker.id, serverId] : [marker.id],
     );
 
     await _enqueue(
@@ -1601,18 +1651,52 @@ class IhmOfflineService {
   static Future<void> _cacheMarkers(int jobId, List<IhmMarker> markers) async {
     final db = await DatabaseHelper.instance.database;
     for (final marker in markers) {
-      final existing = await db.query(
-        'ihm_markers',
-        where: 'id = ? AND synced = 0',
-        whereArgs: [marker.id],
-      );
-      if (existing.isNotEmpty) continue;
+      if (marker.id <= 0) continue;
 
-      await db.insert(
+      // Every phone copy of this server marker (a marker placed on this
+      // phone keeps its own id and records the server id after sync).
+      final matches = await db.query(
         'ihm_markers',
-        marker.toLocalMap(localId: marker.id),
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        where: 'serverId = ?',
+        whereArgs: [marker.id],
+        orderBy: 'id DESC',
       );
+
+      // An offline change not sent yet wins over the server copy.
+      if (matches.any((row) => _int(row['synced']) == 0)) continue;
+
+      final values = marker.toLocalMap(localId: marker.id);
+      if (matches.isNotEmpty) {
+        final keepId = _int(matches.first['id']);
+        values['id'] = keepId;
+        await db.update(
+          'ihm_markers',
+          values,
+          where: 'id = ?',
+          whereArgs: [keepId],
+        );
+        final extraIds = matches.skip(1).map((row) => _int(row['id'])).toList();
+        if (extraIds.isNotEmpty) {
+          await db.delete(
+            'ihm_markers',
+            where: 'id IN (${extraIds.map((_) => '?').join(',')})',
+            whereArgs: extraIds,
+          );
+        }
+        continue;
+      }
+
+      // New marker. Never overwrite an unrelated local row that happens to
+      // use the same number as its own id.
+      final clash = await db.query(
+        'ihm_markers',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [marker.id],
+        limit: 1,
+      );
+      if (clash.isNotEmpty) values.remove('id');
+      await db.insert('ihm_markers', values);
     }
   }
 
@@ -2048,6 +2132,16 @@ class IhmOfflineService {
       values,
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  /// The checkpoint as saved on this phone, or null if it is not there.
+  static Future<IhmCheckpoint?> getLocalCheckpoint(int checkpointId) async {
+    if (kIsWeb) return null;
+    try {
+      return await _getLocalCheckpoint(checkpointId);
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<IhmCheckpoint> _getLocalCheckpoint(int checkpointId) async {
