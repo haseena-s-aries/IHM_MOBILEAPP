@@ -35,6 +35,9 @@ dependencies:
   syncfusion_flutter_pdfviewer: ^31.1.17
   pasteboard: ^0.2.0
   image: ^4.1.7
+  # Voice input for checkpoint remarks. 7.4.x keeps support for Dart 3.8 /
+  # Flutter 3.10+ (7.5+ needs Flutter 3.44).
+  speech_to_text: ">=7.4.0 <7.5.0"
 
 
 
