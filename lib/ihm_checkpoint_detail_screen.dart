@@ -1,3 +1,4 @@
+import 'package:Auras/widgets/voice_input_button.dart';
 import 'package:Auras/service/phone_gallery.dart';
 import 'package:Auras/service/camera_recovery.dart';
 import 'package:Auras/ThemeNotifier.dart';
@@ -572,6 +573,7 @@ class _DetailsTab extends StatelessWidget {
           label: 'Remarks',
           icon: Icons.edit_note_rounded,
           isDark: isDark,
+          voice: true,
         ),
         const SizedBox(height: 12),
         _ThemedTextField(
@@ -579,6 +581,7 @@ class _DetailsTab extends StatelessWidget {
           label: 'Site Remarks (if any)',
           icon: Icons.add_location_alt_outlined,
           isDark: isDark,
+          voice: true,
         ),
       ],
     );
@@ -600,11 +603,15 @@ class _ThemedTextField extends StatelessWidget {
   final IconData icon;
   final bool isDark;
 
+  /// Show a microphone button to fill the field by voice.
+  final bool voice;
+
   const _ThemedTextField({
     required this.controller,
     required this.label,
     required this.icon,
     required this.isDark,
+    this.voice = false,
   });
 
   _TC get _c => isDark ? _TC.dark : _TC.light;
@@ -619,6 +626,13 @@ class _ThemedTextField extends StatelessWidget {
         labelText: label,
         labelStyle: TextStyle(color: _c.textSecond, fontSize: 13),
         prefixIcon: Icon(icon, color: _c.textSecond, size: 18),
+        suffixIcon: voice
+            ? VoiceInputButton(
+                controller: controller,
+                idleColor: _A.accent,
+                activeColor: _A.accentRed,
+              )
+            : null,
         filled: true,
         fillColor: _c.bgCard,
         enabledBorder: OutlineInputBorder(
