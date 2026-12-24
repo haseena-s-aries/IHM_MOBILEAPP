@@ -1,3 +1,4 @@
+import 'package:Auras/widgets/ai_remark_suggestion.dart';
 import 'package:Auras/widgets/voice_input_button.dart';
 import 'package:Auras/service/phone_gallery.dart';
 import 'package:Auras/service/camera_recovery.dart';
@@ -582,6 +583,16 @@ class _DetailsTab extends StatelessWidget {
           icon: Icons.add_location_alt_outlined,
           isDark: isDark,
           voice: true,
+        ),
+        const SizedBox(height: 10),
+        AiRemarkSuggestionButton(
+          remarks: remarks,
+          locationRemarks: locationRemarks,
+          equipmentName: checkpoint.equipmentName,
+          component: checkpoint.component,
+          location: checkpoint.location,
+          hazardousMaterial: checkpoint.hazardousMaterial,
+          accent: _A.accentPurple,
         ),
       ],
     );
