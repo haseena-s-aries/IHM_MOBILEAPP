@@ -190,6 +190,7 @@ class _SuggestionSheet extends StatelessWidget {
       required String moved,
       required String movedFrom,
       required Widget extra,
+      List<(String, String)> lines = const [],
     }) {
       if (suggested.isEmpty) return const SizedBox.shrink();
       final same = suggested.trim() == original.trim();
@@ -201,7 +202,22 @@ class _SuggestionSheet extends StatelessWidget {
             Text(title.toUpperCase(),
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1, color: muted)),
             const SizedBox(height: 4),
-            Text(suggested, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            if (lines.isEmpty)
+              Text(suggested, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))
+            else
+              for (final line in lines)
+                Padding(
+                  key: Key('aiLine_${line.$1}'),
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(line.$1.toUpperCase(),
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.6, color: accent)),
+                      Text(line.$2, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                ),
             const SizedBox(height: 4),
             Text('Original: ${original.isEmpty ? '(empty)' : original}',
                 style: TextStyle(fontSize: 12, color: muted)),
@@ -258,6 +274,7 @@ class _SuggestionSheet extends StatelessWidget {
               original: originalRemarks,
               moved: result.movedToRemarks,
               movedFrom: 'Site Remarks',
+              lines: result.remarkLines,
               extra: chips([
                 ('Severity', result.severity == 'None' ? '' : result.severity),
                 ('Follow-up', result.requiresFollowUp ? 'Needed' : ''),

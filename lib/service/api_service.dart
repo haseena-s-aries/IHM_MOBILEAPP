@@ -2714,6 +2714,9 @@ class AiRemarkSuggestion {
   final String frame;
   final String severity;
   final bool requiresFollowUp;
+  final String observation;
+  final String condition;
+  final String recommendation;
   final String model;
 
   const AiRemarkSuggestion({
@@ -2727,8 +2730,24 @@ class AiRemarkSuggestion {
     this.frame = '',
     this.severity = 'None',
     this.requiresFollowUp = false,
+    this.observation = '',
+    this.condition = '',
+    this.recommendation = '',
     this.model = '',
   });
+
+  /// Remarks as labelled lines (Observation / Condition / Recommendation).
+  /// Empty unless the lines add up to exactly [suggestedRemarks], so what is
+  /// shown always matches what "Use" puts in the box.
+  List<(String, String)> get remarkLines {
+    final lines = [
+      ('Observation', observation),
+      ('Condition', condition),
+      ('Recommendation', recommendation),
+    ].where((e) => e.$2.isNotEmpty).toList();
+    if (lines.isEmpty) return const [];
+    return lines.map((e) => e.$2).join(' ') == suggestedRemarks.trim() ? lines : const [];
+  }
 
   factory AiRemarkSuggestion.fromJson(Map<String, dynamic> json) {
     String s(dynamic v) => (v ?? '').toString().trim();
@@ -2744,6 +2763,9 @@ class AiRemarkSuggestion {
       nearReference: s(location['nearReference']),
       frame: s(location['frame']),
       severity: s(finding['severity']).isEmpty ? 'None' : s(finding['severity']),
+      observation: s(finding['observation']),
+      condition: s(finding['condition']),
+      recommendation: s(finding['recommendation']),
       requiresFollowUp: finding['requiresFollowUp'] == true,
       model: s(json['model']),
     );
