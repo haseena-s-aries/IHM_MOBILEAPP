@@ -1,0 +1,136 @@
+import 'package:Auras/service/api_service.dart';
+import 'package:Auras/widgets/ai_remark_suggestion.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  const suggestion = AiRemarkSuggestion(
+    suggestedRemarks: 'Paint damaged near the ladder. Repair the coating.',
+    suggestedLocationRemarks: 'Near the access ladder, engine room (port side).',
+    movedToRemarks: 'paint damaged',
+    area: 'Engine room',
+    side: 'Port side',
+    severity: 'Medium',
+    requiresFollowUp: true,
+    model: 'qwen2.5:3b',
+  );
+
+  Widget host(TextEditingController r, TextEditingController l, RemarkSuggestionFetcher f) => MaterialApp(
+        home: Scaffold(
+          body: AiRemarkSuggestionButton(
+            remarks: r,
+            locationRemarks: l,
+            equipmentName: 'Main engine',
+            fetcher: f,
+          ),
+        ),
+      );
+
+  testWidgets('suggestion is shown first and applied only on Use both, with Undo', (tester) async {
+    final remarks = TextEditingController();
+    final location = TextEditingController(text: 'near ladder ER ps, paint damaged');
+    Map<String, String?>? sent;
+    Future<AiRemarkSuggestion> fetch({
+      required String remarks,
+      required String locationRemarks,
+      String? equipmentName,
+      String? component,
+      String? location,
+      String? hazardousMaterial,
+    }) async {
+      sent = {'remarks': remarks, 'location': locationRemarks, 'equipment': equipmentName};
+      return suggestion;
+    }
+
+    await tester.pumpWidget(host(remarks, location, fetch));
+    await tester.tap(find.byKey(const Key('aiSuggestButton')));
+    await tester.pumpAndSettle();
+
+    expect(sent, {'remarks': '', 'location': 'near ladder ER ps, paint damaged', 'equipment': 'Main engine'});
+    expect(find.text('AI-assisted'), findsOneWidget);
+    expect(find.textContaining('Moved from Site Remarks'), findsOneWidget);
+    // Nothing changed yet.
+    expect(location.text, 'near ladder ER ps, paint damaged');
+    expect(remarks.text, isEmpty);
+
+    await tester.tap(find.byKey(const Key('aiUse_both')));
+    await tester.pumpAndSettle();
+    expect(remarks.text, suggestion.suggestedRemarks);
+    expect(location.text, suggestion.suggestedLocationRemarks);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(remarks.text, isEmpty);
+    expect(location.text, 'near ladder ER ps, paint damaged');
+  });
+
+  testWidgets('Keep original leaves the text alone', (tester) async {
+    final remarks = TextEditingController(text: 'paint ok');
+    final location = TextEditingController(text: 'ER');
+    await tester.pumpWidget(host(remarks, location, ({
+      required String remarks,
+      required String locationRemarks,
+      String? equipmentName,
+      String? component,
+      String? location,
+      String? hazardousMaterial,
+    }) async => suggestion));
+    await tester.tap(find.byKey(const Key('aiSuggestButton')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('aiKeep')));
+    await tester.pumpAndSettle();
+    expect(remarks.text, 'paint ok');
+    expect(location.text, 'ER');
+  });
+
+  testWidgets('offline / server down shows a message and changes nothing', (tester) async {
+    final remarks = TextEditingController(text: 'paint damaged');
+    final location = TextEditingController();
+    await tester.pumpWidget(host(remarks, location, ({
+      required String remarks,
+      required String locationRemarks,
+      String? equipmentName,
+      String? component,
+      String? location,
+      String? hazardousMaterial,
+    }) async => throw AiSuggestionException('AI suggestion needs internet. Check the connection and try again.')));
+    await tester.tap(find.byKey(const Key('aiSuggestButton')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('needs internet'), findsOneWidget);
+    expect(remarks.text, 'paint damaged');
+  });
+
+  testWidgets('empty fields: asks to type first, no request', (tester) async {
+    var called = false;
+    await tester.pumpWidget(host(TextEditingController(), TextEditingController(), ({
+      required String remarks,
+      required String locationRemarks,
+      String? equipmentName,
+      String? component,
+      String? location,
+      String? hazardousMaterial,
+    }) async {
+      called = true;
+      return suggestion;
+    }));
+    await tester.tap(find.byKey(const Key('aiSuggestButton')));
+    await tester.pumpAndSettle();
+    expect(called, isFalse);
+    expect(find.textContaining('Type or speak something'), findsOneWidget);
+  });
+
+  test('parses the backend JSON', () {
+    final s = AiRemarkSuggestion.fromJson({
+      'suggestedRemarks': 'A.',
+      'suggestedLocationRemarks': 'B.',
+      'movedToRemarks': 'x',
+      'location': {'area': 'Engine room', 'frame': '45'},
+      'finding': {'severity': 'High', 'requiresFollowUp': true},
+      'model': 'qwen2.5:3b',
+    });
+    expect(s.suggestedRemarks, 'A.');
+    expect(s.frame, '45');
+    expect(s.severity, 'High');
+    expect(s.requiresFollowUp, isTrue);
+  });
+}

@@ -1,4 +1,5 @@
 ﻿import 'package:Auras/service/auth_session.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:Auras/Db/database_helper.dart';
 import 'package:Auras/app_config.dart';
@@ -1768,6 +1769,49 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
     };
   }
 
+  /// AI suggestion for checkpoint Remarks / Location Remarks (backend + Ollama).
+  /// Read-only: nothing is saved. Throws [AiSuggestionException] with a
+  /// message that can be shown to the user.
+  static Future<AiRemarkSuggestion> fetchRemarkSuggestion({
+    required String remarks,
+    required String locationRemarks,
+    String? equipmentName,
+    String? component,
+    String? location,
+    String? hazardousMaterial,
+  }) async {
+    http.Response response;
+    try {
+      response = await http
+          .post(
+            Uri.parse('$baseUrl/ihm-survey/ai/remark-suggestion'),
+            headers: await _authHeaders(json: true),
+            body: jsonEncode({
+              'remarks': remarks,
+              'locationRemarks': locationRemarks,
+              'equipmentName': equipmentName,
+              'component': component,
+              'location': location,
+              'hazardousMaterial': hazardousMaterial,
+            }),
+          )
+          .timeout(const Duration(seconds: 120));
+    } on TimeoutException {
+      throw AiSuggestionException('The AI suggestion took too long. Please try again.');
+    } catch (_) {
+      throw AiSuggestionException(
+          'AI suggestion needs internet. Check the connection and try again.');
+    }
+
+    if (response.statusCode != 200) {
+      final text = response.body.trim();
+      throw AiSuggestionException(text.isNotEmpty && text.length < 200 && !text.startsWith('<')
+          ? text
+          : 'AI suggestions are not available right now.');
+    }
+    return AiRemarkSuggestion.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
   static Future<bool> deleteUser(int id) async {
     final response = await http.delete(
       Uri.parse('$baseUrl/User/delete-user/$id'),
@@ -2648,4 +2692,62 @@ class LoginFailure implements Exception {
 
   @override
   String toString() => message;
+}
+
+
+class AiSuggestionException implements Exception {
+  final String message;
+  AiSuggestionException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// What the backend returns for an AI remark suggestion.
+class AiRemarkSuggestion {
+  final String suggestedRemarks;
+  final String suggestedLocationRemarks;
+  final String movedToRemarks;
+  final String movedToLocationRemarks;
+  final String area;
+  final String side;
+  final String nearReference;
+  final String frame;
+  final String severity;
+  final bool requiresFollowUp;
+  final String model;
+
+  const AiRemarkSuggestion({
+    this.suggestedRemarks = '',
+    this.suggestedLocationRemarks = '',
+    this.movedToRemarks = '',
+    this.movedToLocationRemarks = '',
+    this.area = '',
+    this.side = '',
+    this.nearReference = '',
+    this.frame = '',
+    this.severity = 'None',
+    this.requiresFollowUp = false,
+    this.model = '',
+  });
+
+  factory AiRemarkSuggestion.fromJson(Map<String, dynamic> json) {
+    String s(dynamic v) => (v ?? '').toString().trim();
+    final location = (json['location'] as Map?) ?? const {};
+    final finding = (json['finding'] as Map?) ?? const {};
+    return AiRemarkSuggestion(
+      suggestedRemarks: s(json['suggestedRemarks']),
+      suggestedLocationRemarks: s(json['suggestedLocationRemarks']),
+      movedToRemarks: s(json['movedToRemarks']),
+      movedToLocationRemarks: s(json['movedToLocationRemarks']),
+      area: s(location['area']),
+      side: s(location['side']),
+      nearReference: s(location['nearReference']),
+      frame: s(location['frame']),
+      severity: s(finding['severity']).isEmpty ? 'None' : s(finding['severity']),
+      requiresFollowUp: finding['requiresFollowUp'] == true,
+      model: s(json['model']),
+    );
+  }
+
+  bool get isEmpty => suggestedRemarks.isEmpty && suggestedLocationRemarks.isEmpty;
 }
