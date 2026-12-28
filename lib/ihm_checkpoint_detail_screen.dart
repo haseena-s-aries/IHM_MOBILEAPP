@@ -593,6 +593,7 @@ class _DetailsTab extends StatelessWidget {
           location: checkpoint.location,
           hazardousMaterial: checkpoint.hazardousMaterial,
           accent: _A.accentPurple,
+          checkpointId: checkpoint.id,
         ),
       ],
     );

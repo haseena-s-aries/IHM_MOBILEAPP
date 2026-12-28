@@ -1812,6 +1812,55 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
     return AiRemarkSuggestion.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
+  /// Records that the surveyor applied an AI suggestion ("Use"), so the
+  /// checkpoint's remarks are known to be AI-assisted. Returns the record id,
+  /// or null if it could not be saved (history only: never blocks editing).
+  static Future<int?> recordAiSuggestionUse({
+    required int checkpointId,
+    required String appliedTo,
+    required String originalRemarks,
+    required String originalLocationRemarks,
+    required AiRemarkSuggestion suggestion,
+  }) async {
+    if (checkpointId <= 0) return null;
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/ihm-survey/checkpoints/$checkpointId/ai-suggestion-log'),
+            headers: await _authHeaders(json: true),
+            body: jsonEncode({
+              'appliedTo': appliedTo,
+              'source': 'mobile',
+              'originalRemarks': originalRemarks,
+              'originalLocationRemarks': originalLocationRemarks,
+              'suggestedRemarks': suggestion.suggestedRemarks,
+              'suggestedLocationRemarks': suggestion.suggestedLocationRemarks,
+              'observation': suggestion.observation,
+              'condition': suggestion.condition,
+              'recommendation': suggestion.recommendation,
+              'severity': suggestion.severity,
+              'requiresFollowUp': suggestion.requiresFollowUp,
+              'model': suggestion.model,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) return null;
+      final id = (jsonDecode(response.body) as Map)['id'];
+      return id is int ? id : int.tryParse('$id');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Marks a recorded AI suggestion as undone.
+  static Future<void> undoAiSuggestionUse(int id) async {
+    try {
+      await http
+          .post(Uri.parse('$baseUrl/ihm-survey/ai-suggestion-log/$id/undo'), headers: await _authHeaders())
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {}
+  }
+
   static Future<bool> deleteUser(int id) async {
     final response = await http.delete(
       Uri.parse('$baseUrl/User/delete-user/$id'),

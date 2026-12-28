@@ -1,6 +1,16 @@
 import 'package:Auras/service/api_service.dart';
 import 'package:flutter/material.dart';
 
+typedef AiSuggestionUseRecorder = Future<int?> Function({
+  required int checkpointId,
+  required String appliedTo,
+  required String originalRemarks,
+  required String originalLocationRemarks,
+  required AiRemarkSuggestion suggestion,
+});
+
+typedef AiSuggestionUndoRecorder = Future<void> Function(int id);
+
 typedef RemarkSuggestionFetcher = Future<AiRemarkSuggestion> Function({
   required String remarks,
   required String locationRemarks,
@@ -23,8 +33,13 @@ class AiRemarkSuggestionButton extends StatefulWidget {
   final String? hazardousMaterial;
   final Color accent;
 
+  /// Server id of the checkpoint, used to save the AI-assisted history.
+  final int? checkpointId;
+
   /// Replaceable for tests.
   final RemarkSuggestionFetcher fetcher;
+  final AiSuggestionUseRecorder recordUse;
+  final AiSuggestionUndoRecorder recordUndo;
 
   const AiRemarkSuggestionButton({
     super.key,
@@ -35,7 +50,10 @@ class AiRemarkSuggestionButton extends StatefulWidget {
     this.location,
     this.hazardousMaterial,
     this.accent = const Color(0xFF9B7FFF),
+    this.checkpointId,
     this.fetcher = ApiService.fetchRemarkSuggestion,
+    this.recordUse = ApiService.recordAiSuggestionUse,
+    this.recordUndo = ApiService.undoAiSuggestionUse,
   });
 
   @override
@@ -106,6 +124,17 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
     if ((choice == 'location' || choice == 'both') && result.suggestedLocationRemarks.isNotEmpty) {
       widget.locationRemarks.text = result.suggestedLocationRemarks;
     }
+    // Save the AI-assisted history in the background; never blocks editing.
+    final cpId = widget.checkpointId ?? 0;
+    final Future<int?> logId = cpId > 0
+        ? widget.recordUse(
+            checkpointId: cpId,
+            appliedTo: choice,
+            originalRemarks: before.$1,
+            originalLocationRemarks: before.$2,
+            suggestion: result,
+          ).catchError((_) => null)
+        : Future<int?>.value(null);
     _snack(
       'AI suggestion applied. Tap Save to keep it.',
       action: SnackBarAction(
@@ -113,6 +142,9 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
         onPressed: () {
           widget.remarks.text = before.$1;
           widget.locationRemarks.text = before.$2;
+          logId.then((id) {
+            if (id != null) widget.recordUndo(id);
+          });
         },
       ),
     );
