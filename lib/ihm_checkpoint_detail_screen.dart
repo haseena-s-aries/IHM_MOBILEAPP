@@ -1,5 +1,7 @@
 import 'package:Auras/widgets/ai_remark_suggestion.dart';
 import 'package:Auras/widgets/checkpoint_recommendation.dart';
+import 'package:Auras/service/photo_quality.dart';
+import 'package:Auras/widgets/photo_quality_warning.dart';
 import 'package:Auras/widgets/voice_input_button.dart';
 import 'package:Auras/service/phone_gallery.dart';
 import 'package:Auras/service/camera_recovery.dart';
@@ -1780,11 +1782,39 @@ class _ImagesTabState extends State<_ImagesTab> {
         return;
       }
 
+      // Quick photo quality check (offline). Warning only: the surveyor can
+      // keep the photo or take / choose another.
+      final allBytes = <Uint8List>[];
+      final warnings = <PhotoQualityItem>[];
+      for (final file in files) {
+        final bytes = await file.readAsBytes();
+        allBytes.add(bytes);
+        final quality = await PhotoQuality.check(bytes);
+        if (quality.hasIssues) warnings.add(PhotoQualityItem(bytes, quality));
+      }
+      if (warnings.isNotEmpty) {
+        if (!mounted) return;
+        setState(() => uploading = false);
+        final choice = await showPhotoQualityWarning(
+          context,
+          items: warnings,
+          total: files.length,
+          fromCamera: source == ImageSource.camera,
+        );
+        if (!mounted) return;
+        if (choice == PhotoQualityChoice.retake) {
+          await _pick(source);
+          return;
+        }
+        setState(() => uploading = true);
+      }
+
       final uploadedPhotos = <IhmSamplingPhoto>[];
       var phoneSaveFailed = false;
 
-      for (final file in files) {
-        final bytes = await file.readAsBytes();
+      for (var i = 0; i < files.length; i++) {
+        final file = files[i];
+        final bytes = allBytes[i];
         // Camera photos: also keep a copy in the phone's storage
         // (Pictures/IHM/<date>), online or offline.
         if (source == ImageSource.camera) {
