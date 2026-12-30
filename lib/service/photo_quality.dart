@@ -24,7 +24,7 @@ class PhotoQuality {
   static const double brightMean = 235;
 
   /// Sharpness of the sharpest part of the photo below this is "blurry".
-  static const double blurSharpness = 50;
+  static const double blurSharpness = 100;
 
   /// Only call a photo blurry when it has visible content (a plain wall
   /// has low contrast and little detail, but is not blurry).
@@ -56,19 +56,36 @@ class PhotoQuality {
     if (decoded == null) return PhotoQualityResult.ok;
     final image = img.bakeOrientation(decoded);
     final width = image.width, height = image.height;
-    final scale = math.min(1.0, analysisSize / math.max(width, height));
-    final small = scale < 1
-        ? img.copyResize(image,
-            width: math.max(1, (width * scale).round()),
-            height: math.max(1, (height * scale).round()),
-            interpolation: img.Interpolation.average)
-        : image;
-    final w = small.width, h = small.height;
-    final gray = Float64List(w * h);
-    for (final p in small) {
-      gray[p.y * w + p.x] = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+    final full = Float64List(width * height);
+    for (final p in image) {
+      full[p.y * width + p.x] = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
     }
+    final scale = math.min(1.0, analysisSize / math.max(width, height));
+    final w = math.max(1, (width * scale).round()), h = math.max(1, (height * scale).round());
+    final gray = boxResize(full, width, height, w, h);
     return evaluate(gray, w, h, width, height);
+  }
+
+  /// Area average resize (the website uses the same formula, so both give
+  /// the same result for the same photo).
+  static Float64List boxResize(Float64List src, int sw, int sh, int w, int h) {
+    if (sw == w && sh == h) return src;
+    final out = Float64List(w * h);
+    for (var y = 0; y < h; y++) {
+      final y0 = y * sh ~/ h, y1 = math.max(y0 + 1, (y + 1) * sh ~/ h);
+      for (var x = 0; x < w; x++) {
+        final x0 = x * sw ~/ w, x1 = math.max(x0 + 1, (x + 1) * sw ~/ w);
+        var sum = 0.0;
+        for (var yy = y0; yy < y1; yy++) {
+          final row = yy * sw;
+          for (var xx = x0; xx < x1; xx++) {
+            sum += src[row + xx];
+          }
+        }
+        out[y * w + x] = sum / ((y1 - y0) * (x1 - x0));
+      }
+    }
+    return out;
   }
 
   /// Shared rules on a grayscale buffer (0-255).
