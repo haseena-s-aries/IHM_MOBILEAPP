@@ -3,6 +3,7 @@ import 'package:Auras/widgets/checkpoint_recommendation.dart';
 import 'package:Auras/service/photo_quality.dart';
 import 'package:Auras/widgets/photo_quality_warning.dart';
 import 'package:Auras/widgets/voice_input_button.dart';
+import 'package:Auras/widgets/voice_language.dart';
 import 'package:Auras/service/phone_gallery.dart';
 import 'package:Auras/service/camera_recovery.dart';
 import 'package:Auras/ThemeNotifier.dart';
@@ -588,15 +589,30 @@ class _DetailsTab extends StatelessWidget {
           voice: true,
         ),
         const SizedBox(height: 10),
-        AiRemarkSuggestionButton(
-          remarks: remarks,
-          locationRemarks: locationRemarks,
-          equipmentName: checkpoint.equipmentName,
-          component: checkpoint.component,
-          location: checkpoint.location,
-          hazardousMaterial: checkpoint.hazardousMaterial,
-          accent: _A.accentPurple,
-          checkpointId: checkpoint.id,
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            AiRemarkSuggestionButton(
+              remarks: remarks,
+              locationRemarks: locationRemarks,
+              equipmentName: checkpoint.equipmentName,
+              component: checkpoint.component,
+              location: checkpoint.location,
+              hazardousMaterial: checkpoint.hazardousMaterial,
+              accent: _A.accentPurple,
+              checkpointId: checkpoint.id,
+            ),
+            AiRemarkSuggestionButton(
+              remarks: remarks,
+              locationRemarks: locationRemarks,
+              accent: _A.accentPurple,
+              checkpointId: checkpoint.id,
+              translate: true,
+            ),
+            const VoiceLanguageChip(accent: _A.accent),
+          ],
         ),
         const SizedBox(height: 14),
         CheckpointRecommendationCard(
