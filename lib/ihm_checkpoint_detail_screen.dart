@@ -604,13 +604,6 @@ class _DetailsTab extends StatelessWidget {
               accent: _A.accentPurple,
               checkpointId: checkpoint.id,
             ),
-            AiRemarkSuggestionButton(
-              remarks: remarks,
-              locationRemarks: locationRemarks,
-              accent: _A.accentPurple,
-              checkpointId: checkpoint.id,
-              translate: true,
-            ),
             const VoiceLanguageChip(accent: _A.accent),
           ],
         ),

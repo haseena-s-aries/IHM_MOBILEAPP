@@ -11,11 +11,6 @@ typedef AiSuggestionUseRecorder = Future<int?> Function({
 
 typedef AiSuggestionUndoRecorder = Future<void> Function(int id);
 
-typedef RemarkTranslator = Future<RemarkTranslation> Function({
-  required String remarks,
-  required String locationRemarks,
-});
-
 typedef RemarkSuggestionFetcher = Future<AiRemarkSuggestion> Function({
   required String remarks,
   required String locationRemarks,
@@ -46,10 +41,6 @@ class AiRemarkSuggestionButton extends StatefulWidget {
   final AiSuggestionUseRecorder recordUse;
   final AiSuggestionUndoRecorder recordUndo;
 
-  /// "Translate to English" instead of "AI suggestion".
-  final bool translate;
-  final RemarkTranslator translator;
-
   const AiRemarkSuggestionButton({
     super.key,
     required this.remarks,
@@ -63,8 +54,6 @@ class AiRemarkSuggestionButton extends StatefulWidget {
     this.fetcher = ApiService.fetchRemarkSuggestion,
     this.recordUse = ApiService.recordAiSuggestionUse,
     this.recordUndo = ApiService.undoAiSuggestionUse,
-    this.translate = false,
-    this.translator = ApiService.translateRemarks,
   });
 
   @override
@@ -91,25 +80,6 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
     setState(() => _busy = true);
     AiRemarkSuggestion result;
     try {
-      if (widget.translate) {
-        final t = await widget.translator(remarks: remarks, locationRemarks: location);
-        if (!mounted) return;
-        if (t.isEnglish && t.message.isEmpty) {
-          _snack('This text is already in English. Use AI suggestion to tidy it up.');
-          return;
-        }
-        if (t.remarks.isEmpty && t.locationRemarks.isEmpty) {
-          _snack(t.message.isNotEmpty ? t.message : 'No translation for this text.');
-          return;
-        }
-        result = AiRemarkSuggestion(
-          suggestedRemarks: t.remarks,
-          suggestedLocationRemarks: t.locationRemarks,
-          translatedFrom: t.language.isEmpty ? 'another language' : t.language,
-          notice: t.message,
-          model: t.model.isEmpty ? 'translation' : '${t.model} (translation)',
-        );
-      } else {
       result = await widget.fetcher(
         remarks: remarks,
         locationRemarks: location,
@@ -118,15 +88,12 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
         location: widget.location,
         hazardousMaterial: widget.hazardousMaterial,
       );
-      }
     } on AiSuggestionException catch (e) {
       if (mounted) _snack(e.message);
       return;
     } catch (_) {
       if (mounted) {
-        _snack(widget.translate
-            ? 'Translation is not available right now.'
-            : 'AI suggestions are not available right now.');
+        _snack('AI suggestions are not available right now.');
       }
       return;
     } finally {
@@ -171,9 +138,7 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
           ).catchError((_) => null)
         : Future<int?>.value(null);
     _snack(
-      widget.translate
-          ? 'English translation applied. Tap Save to keep it.'
-          : 'AI suggestion applied. Tap Save to keep it.',
+      'AI suggestion applied. Tap Save to keep it.',
       action: SnackBarAction(
         label: 'Undo',
         onPressed: () {
@@ -193,7 +158,7 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
       alignment: Alignment.centerLeft,
       widthFactor: 1,
       child: OutlinedButton.icon(
-        key: Key(widget.translate ? 'aiTranslateButton' : 'aiSuggestButton'),
+        key: const Key('aiSuggestButton'),
         onPressed: _busy ? null : _suggest,
         style: OutlinedButton.styleFrom(
           foregroundColor: widget.accent,
@@ -206,10 +171,8 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
                 height: 16,
                 child: CircularProgressIndicator(strokeWidth: 2, color: widget.accent),
               )
-            : Icon(widget.translate ? Icons.translate_rounded : Icons.auto_awesome_rounded, size: 18),
-        label: Text(widget.translate
-            ? (_busy ? 'Translating...' : 'Translate to English')
-            : (_busy ? 'Thinking...' : 'AI suggestion')),
+            : const Icon(Icons.auto_awesome_rounded, size: 18),
+        label: Text(_busy ? 'Thinking...' : 'AI suggestion'),
       ),
     );
   }
@@ -322,15 +285,29 @@ class _SuggestionSheet extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(result.translatedFrom.isEmpty ? Icons.auto_awesome_rounded : Icons.translate_rounded,
-                    color: accent),
+                Icon(Icons.auto_awesome_rounded, color: accent),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    result.translatedFrom.isEmpty
-                        ? 'AI suggestion'
-                        : 'English translation (from ${result.translatedFrom})',
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('AI suggestion', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                      if (result.translatedFrom.isNotEmpty)
+                        Padding(
+                          key: const Key('aiTranslatedFrom'),
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.translate_rounded, size: 14, color: Color(0xFF1971C2)),
+                              const SizedBox(width: 4),
+                              Text('Translated from ${result.translatedFrom}',
+                                  style: const TextStyle(
+                                      fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1971C2))),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 Container(
@@ -398,7 +375,7 @@ class _SuggestionSheet extends StatelessWidget {
               ),
             const SizedBox(height: 8),
             Text(
-              'Check the ${result.translatedFrom.isEmpty ? 'suggestion' : 'translation'} before saving. It only changes the text; tap Save to keep it.'
+              'Check the suggestion${result.translatedFrom.isEmpty ? '' : ' (and the translation)'} before saving. It only changes the text; tap Save to keep it.'
               '${result.model.isEmpty ? '' : '  ·  ${result.model}'}',
               style: TextStyle(fontSize: 11, color: muted),
             ),
