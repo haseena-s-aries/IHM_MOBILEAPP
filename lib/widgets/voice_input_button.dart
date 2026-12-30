@@ -3,6 +3,8 @@ import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
+import 'voice_language.dart';
+
 /// Microphone button for a text field: tap, speak, and the words are added to
 /// [controller] (after any text already there). Tap again to stop.
 ///
@@ -33,6 +35,13 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
 
   bool _listening = false;
   String _baseText = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // Load the saved voice language in the background (never blocks the mic).
+    VoiceLanguage.load();
+  }
 
   @override
   void dispose() {
@@ -152,6 +161,7 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
           partialResults: true,
           listenMode: ListenMode.dictation,
           cancelOnError: true,
+          localeId: VoiceLanguage.current.value,
         ),
       );
     } catch (_) {

@@ -1813,6 +1813,39 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
     return AiRemarkSuggestion.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
+  /// Translates Remarks / Site Remarks from any language to English (server + Gemini).
+  static Future<RemarkTranslation> translateRemarks({
+    required String remarks,
+    required String locationRemarks,
+  }) async {
+    http.Response response;
+    try {
+      response = await http
+          .post(
+            Uri.parse('$baseUrl/ihm-survey/ai/remark-translate'),
+            headers: await _authHeaders(json: true),
+            body: jsonEncode({'remarks': remarks, 'locationRemarks': locationRemarks}),
+          )
+          .timeout(const Duration(seconds: 60));
+    } on TimeoutException {
+      throw AiSuggestionException('The translation took too long. Please try again.');
+    } catch (_) {
+      throw AiSuggestionException(
+          'Translation needs internet. Check the connection and try again.');
+    }
+
+    if (response.statusCode != 200) {
+      var text = response.body.trim();
+      if (text.length > 1 && text.startsWith('"') && text.endsWith('"')) {
+        text = text.substring(1, text.length - 1);
+      }
+      throw AiSuggestionException(text.isNotEmpty && text.length < 200 && !text.startsWith('<')
+          ? text
+          : 'Translation is not available right now.');
+    }
+    return RemarkTranslation.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
   /// Records that the surveyor applied an AI suggestion ("Use"), so the
   /// checkpoint's remarks are known to be AI-assisted. Returns the record id,
   /// or null if it could not be saved (history only: never blocks editing).
@@ -2860,6 +2893,12 @@ class AiRemarkSuggestion {
   final String recommendation;
   final String model;
 
+  /// Set for a translation: the input language (e.g. "Malayalam").
+  final String translatedFrom;
+
+  /// Note shown with the suggestion (e.g. a translation left out for safety).
+  final String notice;
+
   const AiRemarkSuggestion({
     this.suggestedRemarks = '',
     this.suggestedLocationRemarks = '',
@@ -2875,6 +2914,8 @@ class AiRemarkSuggestion {
     this.condition = '',
     this.recommendation = '',
     this.model = '',
+    this.translatedFrom = '',
+    this.notice = '',
   });
 
   /// Remarks as labelled lines (Observation / Condition / Recommendation).
@@ -2913,4 +2954,35 @@ class AiRemarkSuggestion {
   }
 
   bool get isEmpty => suggestedRemarks.isEmpty && suggestedLocationRemarks.isEmpty;
+}
+
+/// Result of "Translate to English".
+class RemarkTranslation {
+  final String language;
+  final bool isEnglish;
+  final String remarks;
+  final String locationRemarks;
+  final String message;
+  final String model;
+
+  const RemarkTranslation({
+    this.language = '',
+    this.isEnglish = false,
+    this.remarks = '',
+    this.locationRemarks = '',
+    this.message = '',
+    this.model = '',
+  });
+
+  factory RemarkTranslation.fromJson(Map<String, dynamic> json) {
+    String s(dynamic v) => (v ?? '').toString().trim();
+    return RemarkTranslation(
+      language: s(json['language']),
+      isEnglish: json['isEnglish'] == true,
+      remarks: s(json['translatedRemarks']),
+      locationRemarks: s(json['translatedLocationRemarks']),
+      message: s(json['message']),
+      model: s(json['model']),
+    );
+  }
 }
