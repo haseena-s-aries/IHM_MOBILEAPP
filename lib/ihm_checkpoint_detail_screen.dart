@@ -1,4 +1,5 @@
 import 'package:Auras/widgets/ai_remark_suggestion.dart';
+import 'package:Auras/widgets/checkpoint_recommendation.dart';
 import 'package:Auras/widgets/voice_input_button.dart';
 import 'package:Auras/service/phone_gallery.dart';
 import 'package:Auras/service/camera_recovery.dart';
@@ -594,6 +595,18 @@ class _DetailsTab extends StatelessWidget {
           hazardousMaterial: checkpoint.hazardousMaterial,
           accent: _A.accentPurple,
           checkpointId: checkpoint.id,
+        ),
+        const SizedBox(height: 14),
+        CheckpointRecommendationCard(
+          checkpointId: checkpoint.id,
+          surveyJobId: checkpoint.surveyJobId,
+          remarks: remarks,
+          locationRemarks: locationRemarks,
+          accent: _A.accentPurple,
+          textColor: _c.textPrimary,
+          mutedColor: _c.textSecond,
+          cardColor: _c.bgCard,
+          borderColor: _c.divider,
         ),
       ],
     );

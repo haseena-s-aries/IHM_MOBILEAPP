@@ -1,4 +1,5 @@
-﻿import 'package:Auras/service/auth_session.dart';
+﻿import 'package:Auras/model/checkpoint_recommendation.dart';
+import 'package:Auras/service/auth_session.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:Auras/Db/database_helper.dart';
@@ -1849,6 +1850,97 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
       return id is int ? id : int.tryParse('$id');
     } catch (_) {
       return null;
+    }
+  }
+
+  /// AI draft recommendation for a checkpoint (nothing saved). Needs internet.
+  static Future<RecommendationSuggestion> suggestRecommendation({
+    required int checkpointId,
+    required String remarks,
+    required String locationRemarks,
+  }) async {
+    http.Response response;
+    try {
+      response = await http
+          .post(
+            Uri.parse('$baseUrl/ihm-survey/checkpoints/$checkpointId/recommendation/suggest'),
+            headers: await _authHeaders(json: true),
+            body: jsonEncode({'remarks': remarks, 'locationRemarks': locationRemarks}),
+          )
+          .timeout(const Duration(seconds: 120));
+    } on TimeoutException {
+      throw AiSuggestionException(
+          'The AI suggestion took too long. Please try again, or write the recommendation yourself.');
+    } catch (_) {
+      throw AiSuggestionException(
+          'AI suggestion needs internet. You can still write the recommendation yourself.');
+    }
+    if (response.statusCode != 200) {
+      final text = response.body.trim().replaceAll('"', '');
+      throw AiSuggestionException(text.isNotEmpty && text.length < 200 && !text.startsWith('<')
+          ? text
+          : 'AI suggestions are not available right now. You can still write the recommendation yourself.');
+    }
+    return RecommendationSuggestion.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>, checkpointId);
+  }
+
+  /// The approved recommendation of a checkpoint, or null when there is none.
+  static Future<CheckpointRecommendation?> fetchRecommendation(int checkpointId) async {
+    final response = await http
+        .get(Uri.parse('$baseUrl/ihm-survey/checkpoints/$checkpointId/recommendation'),
+            headers: await _authHeaders())
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) {
+      throw Exception('Recommendation load failed: ${response.statusCode}');
+    }
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    final rec = body['recommendation'] ?? body['Recommendation'];
+    return rec is Map
+        ? CheckpointRecommendation.fromJson(Map<String, dynamic>.from(rec), checkpointId: checkpointId)
+        : null;
+  }
+
+  /// All approved recommendations of a job (for offline use), by checkpoint id.
+  static Future<Map<int, CheckpointRecommendation>> fetchJobRecommendations(int jobId) async {
+    final response = await http
+        .get(Uri.parse('$baseUrl/ihm-survey/jobs/$jobId/recommendations'), headers: await _authHeaders())
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      throw Exception('Recommendations load failed: ${response.statusCode}');
+    }
+    final list = jsonDecode(response.body) as List;
+    final map = <int, CheckpointRecommendation>{};
+    for (final item in list.whereType<Map>()) {
+      final rec = CheckpointRecommendation.fromJson(Map<String, dynamic>.from(item));
+      if (rec.checkpointId > 0) map[rec.checkpointId] = rec;
+    }
+    return map;
+  }
+
+  static Future<CheckpointRecommendation> saveRecommendation(CheckpointRecommendation rec) async {
+    final response = await http
+        .put(
+          Uri.parse('$baseUrl/ihm-survey/checkpoints/${rec.checkpointId}/recommendation'),
+          headers: await _authHeaders(json: true),
+          body: jsonEncode(rec.toSaveJson()),
+        )
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      throw Exception('Recommendation save failed: ${response.statusCode} ${response.body}');
+    }
+    return CheckpointRecommendation.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>, checkpointId: rec.checkpointId);
+  }
+
+  static Future<void> deleteRecommendation(int checkpointId) async {
+    final response = await http
+        .delete(Uri.parse('$baseUrl/ihm-survey/checkpoints/$checkpointId/recommendation'),
+            headers: await _authHeaders())
+        .timeout(const Duration(seconds: 20));
+    // 404: the checkpoint is gone; nothing left to delete.
+    if (response.statusCode != 200 && response.statusCode != 404) {
+      throw Exception('Recommendation delete failed: ${response.statusCode}');
     }
   }
 

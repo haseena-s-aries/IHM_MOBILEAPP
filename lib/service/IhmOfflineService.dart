@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:Auras/Db/database_helper.dart';
 import 'package:Auras/ihm_area.dart';
+import 'package:Auras/model/checkpoint_recommendation.dart';
 import 'package:Auras/model/survey_job.dart';
 import 'package:Auras/service/api_service.dart';
 import 'package:Auras/service/survey_job_offline_service.dart';
@@ -471,6 +472,171 @@ class IhmOfflineService {
       samplingCheck: samplingValue,
       visualCheck: visualValue,
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Checkpoint recommendations (approve offline, sent on the next sync)
+  // ---------------------------------------------------------------------------
+
+  /// The approved recommendation of a checkpoint (null when none). Online it is
+  /// refreshed from the server unless a change on this phone is waiting.
+  static Future<CheckpointRecommendation?> getRecommendation(int checkpointId) async {
+    if (kIsWeb) return ApiService.fetchRecommendation(checkpointId);
+    final db = await DatabaseHelper.instance.database;
+    if (await isOnline && !await _hasPendingRecommendation(db, checkpointId)) {
+      try {
+        final rec = await ApiService.fetchRecommendation(checkpointId);
+        if (!await _hasPendingRecommendation(db, checkpointId)) {
+          await _cacheRecommendation(db, checkpointId, null, rec);
+        }
+      } catch (error) {
+        debugPrint('[IHM] recommendation fetch failed for $checkpointId: $error');
+      }
+    }
+    return _localRecommendation(db, checkpointId);
+  }
+
+  /// Saves (approves) a recommendation on the phone and sends it when online.
+  static Future<CheckpointRecommendation> saveRecommendation(
+    CheckpointRecommendation rec, {
+    int? surveyJobId,
+  }) async {
+    if (kIsWeb) return ApiService.saveRecommendation(rec);
+    final db = await DatabaseHelper.instance.database;
+    final local = rec.copyWith(pendingSync: true);
+    await db.insert(
+      'ihm_checkpoint_recommendations',
+      {
+        'checkpointId': rec.checkpointId,
+        'surveyJobId': surveyJobId,
+        'json': jsonEncode(local.toLocalJson()),
+        'deleted': 0,
+        'synced': 0,
+        'updatedAt': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await _replaceRecommendationQueue(db, rec.checkpointId, 'update', rec.toSaveJson());
+    await syncPendingIhmData();
+    return (await _localRecommendation(db, rec.checkpointId)) ?? local;
+  }
+
+  static Future<void> deleteRecommendation(int checkpointId, {int? surveyJobId}) async {
+    if (kIsWeb) return ApiService.deleteRecommendation(checkpointId);
+    final db = await DatabaseHelper.instance.database;
+    await db.insert(
+      'ihm_checkpoint_recommendations',
+      {
+        'checkpointId': checkpointId,
+        'surveyJobId': surveyJobId,
+        'json': null,
+        'deleted': 1,
+        'synced': 0,
+        'updatedAt': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await _replaceRecommendationQueue(db, checkpointId, 'delete', const {});
+    await syncPendingIhmData();
+  }
+
+  /// Only the latest change per checkpoint needs to reach the server.
+  static Future<void> _replaceRecommendationQueue(
+    Database db,
+    int checkpointId,
+    String operation,
+    Map<String, dynamic> body,
+  ) async {
+    await db.delete(
+      'ihm_sync_queue',
+      where: "entityType = 'recommendation' AND entityLocalId = ? AND status IN (0, 2)",
+      whereArgs: [checkpointId],
+    );
+    await _enqueue(
+      entityType: 'recommendation',
+      entityLocalId: checkpointId,
+      operation: operation,
+      payload: {'checkpointId': checkpointId, 'body': body},
+    );
+  }
+
+  @visibleForTesting
+  static Future<CheckpointRecommendation?> getLocalRecommendationForTest(int checkpointId) async =>
+      _localRecommendation(await DatabaseHelper.instance.database, checkpointId);
+
+  static Future<bool> _hasPendingRecommendation(Database db, int checkpointId) async {
+    final rows = await db.query(
+      'ihm_checkpoint_recommendations',
+      columns: ['synced'],
+      where: 'checkpointId = ? AND synced = 0',
+      whereArgs: [checkpointId],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  static Future<CheckpointRecommendation?> _localRecommendation(Database db, int checkpointId) async {
+    final rows = await db.query(
+      'ihm_checkpoint_recommendations',
+      where: 'checkpointId = ?',
+      whereArgs: [checkpointId],
+      limit: 1,
+    );
+    if (rows.isEmpty || _int(rows.first['deleted']) == 1) return null;
+    final json = rows.first['json']?.toString();
+    if (json == null || json.isEmpty) return null;
+    try {
+      final rec = CheckpointRecommendation.fromJson(
+        Map<String, dynamic>.from(jsonDecode(json) as Map),
+        checkpointId: checkpointId,
+      );
+      return rec.copyWith(pendingSync: _int(rows.first['synced']) == 0);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Stores the server copy (or removes it when the server has none).
+  static Future<void> _cacheRecommendation(
+    Database db,
+    int checkpointId,
+    int? surveyJobId,
+    CheckpointRecommendation? rec,
+  ) async {
+    if (rec == null) {
+      await db.delete(
+        'ihm_checkpoint_recommendations',
+        where: 'checkpointId = ? AND synced = 1',
+        whereArgs: [checkpointId],
+      );
+      return;
+    }
+    await db.insert(
+      'ihm_checkpoint_recommendations',
+      {
+        'checkpointId': checkpointId,
+        'surveyJobId': surveyJobId,
+        'json': jsonEncode(rec.copyWith(pendingSync: false).toLocalJson()),
+        'deleted': 0,
+        'synced': 1,
+        'updatedAt': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// Server copies of a job's recommendations, keeping changes still waiting
+  /// on this phone.
+  static Future<void> _cacheJobRecommendations(
+    int jobId,
+    Iterable<int> checkpointIds,
+    Map<int, CheckpointRecommendation> recs,
+  ) async {
+    final db = await DatabaseHelper.instance.database;
+    for (final id in checkpointIds) {
+      if (await _hasPendingRecommendation(db, id)) continue;
+      await _cacheRecommendation(db, id, jobId, recs[id]);
+    }
   }
 
   static Future<List<IhmMarker>> getMarkers(int jobId, int areaId) async {
@@ -1254,6 +1420,21 @@ class IhmOfflineService {
       }
     }();
 
+    // Approved recommendations, for offline viewing. Older servers do not have
+    // this endpoint; that is not a sync failure.
+    final recommendationTask = () async {
+      try {
+        final recs = await ApiService.fetchJobRecommendations(job.id);
+        await _cacheJobRecommendations(
+          job.id,
+          areas.expand((a) => a.checkpoints).map((c) => c.id),
+          recs,
+        );
+      } catch (error) {
+        debugPrint('[IHM sync] recommendations skipped for job ${job.id}: $error');
+      }
+    }();
+
     // Prefer the bulk endpoints (one request per job). Older servers return
     // 404 for them, in which case fall back to one request per area /
     // checkpoint.
@@ -1310,6 +1491,7 @@ class IhmOfflineService {
     }).toList();
 
     await markerTask;
+    await recommendationTask;
     await _runInBatches(layoutTasks, _parallelFetchLimit);
     await _runInBatches(photoTasks, _parallelFetchLimit);
 
@@ -1413,6 +1595,7 @@ class IhmOfflineService {
       'ihm_sampling_photos',
       'ihm_layout_images',
       'ihm_area_layouts',
+      'ihm_checkpoint_recommendations',
       'ihm_sync_queue',
       'ihm_cached_files',
       'sync_metadata',
@@ -1458,6 +1641,35 @@ class IhmOfflineService {
       );
       await _replaceLocalCheckpoint(db, saved, synced: 1);
       await _markCheckpointSynced(db, _int(payload['checkpointId']));
+      return;
+    }
+
+    if (entityType == 'recommendation') {
+      final checkpointId = _int(payload['checkpointId']);
+      if (operation == 'delete') {
+        await ApiService.deleteRecommendation(checkpointId);
+        await db.delete(
+          'ihm_checkpoint_recommendations',
+          where: 'checkpointId = ? AND deleted = 1',
+          whereArgs: [checkpointId],
+        );
+        return;
+      }
+      final body = Map<String, dynamic>.from((payload['body'] as Map?) ?? const {});
+      final saved = await ApiService.saveRecommendation(
+        CheckpointRecommendation.fromJson(body, checkpointId: checkpointId),
+      );
+      // Only replace the local copy if no newer change was made meanwhile.
+      final newer = await db.query(
+        'ihm_sync_queue',
+        columns: ['id'],
+        where: "entityType = 'recommendation' AND entityLocalId = ? AND status = 0 AND id > ?",
+        whereArgs: [checkpointId, _int(item['id'])],
+        limit: 1,
+      );
+      if (newer.isEmpty) {
+        await _cacheRecommendation(db, checkpointId, null, saved);
+      }
       return;
     }
 

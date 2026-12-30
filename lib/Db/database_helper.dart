@@ -32,7 +32,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 15,
+      version: 16,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -245,6 +245,11 @@ class DatabaseHelper {
         columnName: 'appendixThreeLocalTurns',
         definition: 'INTEGER DEFAULT 0',
       );
+    }
+
+    if (oldVersion < 16) {
+      // Checkpoint recommendations table (created only if missing).
+      await _createIhmOfflineTables(db);
     }
 
     if (oldVersion < 14) {
@@ -530,6 +535,19 @@ class DatabaseHelper {
         originalFileName TEXT,
         contentType TEXT,
         isCommon INTEGER DEFAULT 0,
+        synced INTEGER DEFAULT 1,
+        updatedAt TEXT
+      )
+    ''');
+
+    // Approved checkpoint recommendations (one per checkpoint). json holds the
+    // recommendation; synced = 0 while a change waits for the server.
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ihm_checkpoint_recommendations (
+        checkpointId INTEGER PRIMARY KEY,
+        surveyJobId INTEGER,
+        json TEXT,
+        deleted INTEGER DEFAULT 0,
         synced INTEGER DEFAULT 1,
         updatedAt TEXT
       )
