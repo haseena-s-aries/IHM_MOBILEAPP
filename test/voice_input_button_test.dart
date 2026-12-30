@@ -100,4 +100,61 @@ void main() {
     // Let the plugin's own listen timers run out.
     await tester.pump(const Duration(minutes: 3));
   });
+
+  testWidgets('keeps listening after a short pause (Android ends the session early)', (tester) async {
+    final controller = TextEditingController();
+    await tester.pumpWidget(field(controller));
+    await tester.tap(find.byIcon(Icons.mic_rounded));
+    await tester.pumpAndSettle();
+    final listensBefore = calls.where((c) => c == 'listen').length;
+
+    await platformSends('textRecognition', result('ladder il', isFinal: true));
+    await tester.pump();
+    expect(controller.text, 'ladder il');
+
+    // The engine stops by itself after a pause.
+    await platformSends('notifyStatus', 'notListening');
+    await platformSends('notifyStatus', 'done');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(calls.where((c) => c == 'listen').length, listensBefore + 1);
+    expect(find.byIcon(Icons.stop_circle_rounded), findsOneWidget); // mic still on
+
+    // The next session adds after the earlier words.
+    await platformSends('textRecognition', result('rust undu', isFinal: true));
+    await tester.pump();
+    expect(controller.text, 'ladder il rust undu');
+
+    // "No match" during a pause is not an error: keep listening, no message.
+    await platformSends('notifyError', jsonEncode({'errorMsg': 'error_no_match', 'permanent': true}));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.textContaining("Didn't catch"), findsNothing);
+    expect(find.byIcon(Icons.stop_circle_rounded), findsOneWidget);
+
+    // Tap to stop: no more restarts.
+    await tester.tap(find.byIcon(Icons.stop_circle_rounded));
+    await tester.pumpAndSettle();
+    final listensAtStop = calls.where((c) => c == 'listen').length;
+    await platformSends('notifyStatus', 'done');
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls.where((c) => c == 'listen').length, listensAtStop);
+    expect(find.byIcon(Icons.mic_rounded), findsOneWidget);
+    expect(controller.text, 'ladder il rust undu');
+    await tester.pump(const Duration(minutes: 4));
+  });
+
+  testWidgets('stops by itself after a long silence', (tester) async {
+    final controller = TextEditingController();
+    await tester.pumpWidget(field(controller));
+    await tester.tap(find.byIcon(Icons.mic_rounded));
+    await tester.pumpAndSettle();
+    // Real time is used for the silence limit; simulate by waiting past it.
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 11)));
+    await platformSends('notifyStatus', 'notListening');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byIcon(Icons.mic_rounded), findsOneWidget);
+    await tester.pump(const Duration(minutes: 4));
+  });
 }
