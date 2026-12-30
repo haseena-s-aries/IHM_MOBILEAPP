@@ -62,10 +62,16 @@ void main() {
   test('bad photos are flagged', () {
     expect(issues(scene(1800, 1350, light: 0.2, noise: 4)), [PhotoIssue.dark]);
     expect(issues(img.gaussianBlur(scene(1800, 1350), radius: 10)), [PhotoIssue.blurry]);
+    expect(issues(img.gaussianBlur(scene(1800, 1350), radius: 6)), [PhotoIssue.blurry], reason: 'moderate blur');
     expect(issues(scene(1800, 1350, light: 2.5)), contains(PhotoIssue.bright));
     expect(issues(scene(400, 300)), [PhotoIssue.small]);
     // Very dark photos have too little detail to judge focus: "too dark" is enough.
     expect(issues(img.gaussianBlur(scene(1800, 1350, light: 0.2, noise: 2), radius: 12)), contains(PhotoIssue.dark));
+  });
+
+  test('same resize as the website (area average)', () {
+    final src = Float64List.fromList(List.generate(16, (i) => i.toDouble()));
+    expect(PhotoQuality.boxResize(src, 4, 4, 2, 2), [2.5, 4.5, 10.5, 12.5]);
   });
 
   test('unreadable file gives no warning', () {
