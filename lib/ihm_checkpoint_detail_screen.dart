@@ -1,3 +1,4 @@
+import 'package:Auras/widgets/ai_photo_check.dart';
 import 'package:Auras/widgets/ai_remark_suggestion.dart';
 import 'package:Auras/widgets/checkpoint_recommendation.dart';
 import 'package:Auras/service/photo_quality.dart';
@@ -361,7 +362,7 @@ class _IhmCheckpointDetailScreenState extends State<IhmCheckpointDetailScreen> {
                 locationRemarks: locationRemarks,
               ),
               _AreaTab(checkpoint: checkpoint, isDark: isDark),
-              _ImagesTab(checkpoint: checkpoint, isDark: isDark),
+              _ImagesTab(checkpoint: checkpoint, isDark: isDark, remarks: remarks),
             ],
           ),
         ),
@@ -1657,7 +1658,10 @@ class _ImagesTab extends StatefulWidget {
   final IhmCheckpoint checkpoint;
   final bool isDark;
 
-  const _ImagesTab({required this.checkpoint, required this.isDark});
+  /// Remarks of the Details tab ("Add to Remarks" from the AI photo check).
+  final TextEditingController remarks;
+
+  const _ImagesTab({required this.checkpoint, required this.isDark, required this.remarks});
 
   @override
   State<_ImagesTab> createState() => _ImagesTabState();
@@ -2171,6 +2175,26 @@ class _ImagesTabState extends State<_ImagesTab> {
             ),
           ),
         ),
+        if (photos.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: AiPhotoCheckButton(
+                checkpointId: widget.checkpoint.id,
+                photoIds: [for (final p in photos) if (p.id > 0) p.id],
+                unsyncedCount: photos.where((p) => p.id <= 0).length,
+                remarks: widget.remarks,
+                accent: _A.accentPurple,
+                thumbnail: (id) {
+                  final match = photos.where((p) => p.id == id);
+                  return match.isEmpty
+                      ? const SizedBox.shrink()
+                      : FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, child: SizedBox(width: 160, height: 120, child: _buildPhotoImage(match.first)));
+                },
+              ),
+            ),
+          ),
         Expanded(
           child: photos.isEmpty
               ? Center(
