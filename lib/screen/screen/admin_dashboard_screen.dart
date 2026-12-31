@@ -1,4 +1,5 @@
 import 'package:Auras/ThemeNotifier.dart';
+import 'package:Auras/widgets/ai_queue_banner.dart';
 import 'package:Auras/model/PendingUser.dart';
 import 'package:Auras/model/TotalCertificateCountDto.dart';
 import 'package:Auras/model/survey_job.dart';
@@ -3497,6 +3498,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       ),
       body: Column(
         children: [
+          const AiQueueBanner(),
           ValueListenableBuilder<SyncSnapshot>(
             valueListenable: SyncService.syncStatus,
             builder: (context, snapshot, _) {

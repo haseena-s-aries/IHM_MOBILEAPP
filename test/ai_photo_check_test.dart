@@ -91,7 +91,11 @@ void main() {
       throw AiSuggestionException('AI photo check needs internet. Check the connection and try again.');
     }, ids: const []));
     await tester.tap(find.byKey(const Key('aiPhotoCheckButton')));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    // Only offline photos: offers to queue the check; Cancel explains why.
+    expect(find.byKey(const Key('aiQueueDialog')), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('must sync first'), findsOneWidget);
     expect(calls, 0);
 

@@ -1,4 +1,6 @@
+import 'package:Auras/service/ai_queue_service.dart';
 import 'package:Auras/service/api_service.dart';
+import 'package:Auras/widgets/ai_queue_ui.dart';
 import 'package:flutter/material.dart';
 
 typedef AiSuggestionUseRecorder = Future<int?> Function({
@@ -36,6 +38,10 @@ class AiRemarkSuggestionButton extends StatefulWidget {
   /// Server id of the checkpoint, used to save the AI-assisted history.
   final int? checkpointId;
 
+  /// Used when the request is queued offline (dashboard list).
+  final int? surveyJobId;
+  final String? checkpointLabel;
+
   /// Replaceable for tests.
   final RemarkSuggestionFetcher fetcher;
   final AiSuggestionUseRecorder recordUse;
@@ -51,6 +57,8 @@ class AiRemarkSuggestionButton extends StatefulWidget {
     this.hazardousMaterial,
     this.accent = const Color(0xFF9B7FFF),
     this.checkpointId,
+    this.surveyJobId,
+    this.checkpointLabel,
     this.fetcher = ApiService.fetchRemarkSuggestion,
     this.recordUse = ApiService.recordAiSuggestionUse,
     this.recordUndo = ApiService.undoAiSuggestionUse,
@@ -79,6 +87,7 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
 
     setState(() => _busy = true);
     AiRemarkSuggestion result;
+    String? offline;
     try {
       result = await widget.fetcher(
         remarks: remarks,
@@ -88,6 +97,9 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
         location: widget.location,
         hazardousMaterial: widget.hazardousMaterial,
       );
+    } on AiOfflineException catch (e) {
+      offline = e.message;
+      return;
     } on AiSuggestionException catch (e) {
       if (mounted) _snack(e.message);
       return;
@@ -98,6 +110,7 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
       return;
     } finally {
       if (mounted) setState(() => _busy = false);
+      if (offline != null && mounted) await _offerQueue(remarks, location, offline);
     }
     if (!mounted) return;
 
@@ -105,7 +118,64 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
       _snack('No suggestion for this text. You can keep it as it is.');
       return;
     }
+    await _present(result, remarks, location);
+  }
 
+  /// Offline: offer to queue the request for after the next sync.
+  Future<void> _offerQueue(String remarks, String location, String message) async {
+    final cpId = widget.checkpointId ?? 0;
+    if (cpId <= 0) {
+      _snack(message);
+      return;
+    }
+    if (!await askToQueueAi(context, what: 'AI suggestion')) {
+      if (mounted) _snack(message);
+      return;
+    }
+    if (!mounted) return;
+    try {
+      await AiQueueService.enqueue(
+        kind: AiQueueItem.remark,
+        checkpointId: cpId,
+        surveyJobId: widget.surveyJobId,
+        label: widget.checkpointLabel ?? widget.equipmentName ?? '',
+        input: {
+          'remarks': remarks,
+          'locationRemarks': location,
+          'equipmentName': widget.equipmentName,
+          'component': widget.component,
+          'location': widget.location,
+          'hazardousMaterial': widget.hazardousMaterial,
+        },
+      );
+      if (mounted) _snack('Queued. The AI suggestion runs automatically after the next sync.');
+    } catch (_) {
+      if (mounted) _snack('Could not queue the request. Try again when online.');
+    }
+  }
+
+  /// Opens a result that was prepared from the offline queue.
+  Future<void> _reviewQueued(AiQueueItem item) async {
+    final changed = widget.remarks.text.trim() != item.remarks.trim() ||
+        widget.locationRemarks.text.trim() != item.locationRemarks.trim();
+    if (changed) {
+      final answer = await askQueuedRemarkChanged(context);
+      if (!mounted || answer == null) return;
+      if (answer == 'run') {
+        await _suggest();
+        return;
+      }
+    }
+    final result = AiRemarkSuggestion.fromJson(item.result!);
+    if (result.isEmpty) {
+      await AiQueueService.remove(item.id);
+      if (mounted) _snack('No suggestion for this text. You can keep it as it is.');
+      return;
+    }
+    await _present(result, item.remarks, item.locationRemarks, queued: item);
+  }
+
+  Future<void> _present(AiRemarkSuggestion result, String remarks, String location, {AiQueueItem? queued}) async {
     final choice = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -117,6 +187,8 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
         accent: widget.accent,
       ),
     );
+    // A reviewed queued result is done (used or kept); closing the sheet keeps it.
+    if (queued != null && choice != null) await AiQueueService.remove(queued.id);
     if (!mounted || choice == null || choice == 'keep') return;
 
     final before = (widget.remarks.text, widget.locationRemarks.text);
@@ -157,7 +229,25 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
     return Align(
       alignment: Alignment.centerLeft,
       widthFactor: 1,
-      child: OutlinedButton.icon(
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _button(),
+          AiQueueStatusChip(
+            checkpointId: widget.checkpointId ?? 0,
+            kind: AiQueueItem.remark,
+            accent: widget.accent,
+            onReview: _reviewQueued,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _button() {
+    return OutlinedButton.icon(
         key: const Key('aiSuggestButton'),
         onPressed: _busy ? null : _suggest,
         style: OutlinedButton.styleFrom(
@@ -173,8 +263,7 @@ class _AiRemarkSuggestionButtonState extends State<AiRemarkSuggestionButton> {
               )
             : const Icon(Icons.auto_awesome_rounded, size: 18),
         label: Text(_busy ? 'Thinking...' : 'AI suggestion'),
-      ),
-    );
+      );
   }
 }
 

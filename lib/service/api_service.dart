@@ -1780,6 +1780,25 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
     String? component,
     String? location,
     String? hazardousMaterial,
+  }) async =>
+      AiRemarkSuggestion.fromJson(await fetchRemarkSuggestionJson(
+        remarks: remarks,
+        locationRemarks: locationRemarks,
+        equipmentName: equipmentName,
+        component: component,
+        location: location,
+        hazardousMaterial: hazardousMaterial,
+      ));
+
+  /// Same as [fetchRemarkSuggestion], but returns the server JSON (used by the
+  /// offline AI queue, which stores the result on the phone).
+  static Future<Map<String, dynamic>> fetchRemarkSuggestionJson({
+    required String remarks,
+    required String locationRemarks,
+    String? equipmentName,
+    String? component,
+    String? location,
+    String? hazardousMaterial,
   }) async {
     http.Response response;
     try {
@@ -1800,7 +1819,7 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
     } on TimeoutException {
       throw AiSuggestionException('The AI suggestion took too long. Please try again.');
     } catch (_) {
-      throw AiSuggestionException(
+      throw AiOfflineException(
           'AI suggestion needs internet. Check the connection and try again.');
     }
 
@@ -1810,11 +1829,15 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
           ? text
           : 'AI suggestions are not available right now.');
     }
-    return AiRemarkSuggestion.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   /// AI check of a checkpoint's uploaded photos for possible visible defects.
-  static Future<AiPhotoCheck> checkPhotosWithAi(int checkpointId) async {
+  static Future<AiPhotoCheck> checkPhotosWithAi(int checkpointId) async =>
+      AiPhotoCheck.fromJson(await checkPhotosWithAiJson(checkpointId));
+
+  /// Same as [checkPhotosWithAi], but returns the server JSON.
+  static Future<Map<String, dynamic>> checkPhotosWithAiJson(int checkpointId) async {
     http.Response response;
     try {
       response = await http
@@ -1827,7 +1850,7 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
     } on TimeoutException {
       throw AiSuggestionException('The AI photo check took too long. Please try again.');
     } catch (_) {
-      throw AiSuggestionException('AI photo check needs internet. Check the connection and try again.');
+      throw AiOfflineException('AI photo check needs internet. Check the connection and try again.');
     }
     if (response.statusCode != 200) {
       var text = response.body.trim();
@@ -1838,7 +1861,7 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
           ? text
           : 'AI photo check is not available right now.');
     }
-    return AiPhotoCheck.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   /// Records that the surveyor applied an AI suggestion ("Use"), so the
@@ -1886,6 +1909,17 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
     required int checkpointId,
     required String remarks,
     required String locationRemarks,
+  }) async =>
+      RecommendationSuggestion.fromJson(
+          await suggestRecommendationJson(
+              checkpointId: checkpointId, remarks: remarks, locationRemarks: locationRemarks),
+          checkpointId);
+
+  /// Same as [suggestRecommendation], but returns the server JSON.
+  static Future<Map<String, dynamic>> suggestRecommendationJson({
+    required int checkpointId,
+    required String remarks,
+    required String locationRemarks,
   }) async {
     http.Response response;
     try {
@@ -1900,7 +1934,7 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
       throw AiSuggestionException(
           'The AI suggestion took too long. Please try again, or write the recommendation yourself.');
     } catch (_) {
-      throw AiSuggestionException(
+      throw AiOfflineException(
           'AI suggestion needs internet. You can still write the recommendation yourself.');
     }
     if (response.statusCode != 200) {
@@ -1909,8 +1943,7 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
           ? text
           : 'AI suggestions are not available right now. You can still write the recommendation yourself.');
     }
-    return RecommendationSuggestion.fromJson(
-        jsonDecode(response.body) as Map<String, dynamic>, checkpointId);
+    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   /// The approved recommendation of a checkpoint, or null when there is none.
@@ -2869,6 +2902,12 @@ class AiSuggestionException implements Exception {
   AiSuggestionException(this.message);
   @override
   String toString() => message;
+}
+
+/// The AI request could not reach the server (no internet). The request can
+/// be queued and run after the next sync.
+class AiOfflineException extends AiSuggestionException {
+  AiOfflineException(super.message);
 }
 
 /// What the backend returns for an AI remark suggestion.

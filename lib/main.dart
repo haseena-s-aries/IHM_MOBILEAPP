@@ -1,3 +1,4 @@
+import 'package:Auras/service/ai_queue_service.dart';
 import 'dart:async';
 
 import 'package:Auras/ThemeNotifier.dart';
@@ -60,6 +61,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   initializeHttpOverrides();
   await initializeDatabaseFactory();
+  await AiQueueService.init();
   SyncService.startAutoSync();
 
   final prefs = await SharedPreferences.getInstance();

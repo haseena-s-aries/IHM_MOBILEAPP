@@ -1,4 +1,6 @@
+import 'package:Auras/service/ai_queue_service.dart';
 import 'package:Auras/service/api_service.dart';
+import 'package:Auras/widgets/ai_queue_ui.dart';
 import 'package:flutter/material.dart';
 
 typedef AiPhotoChecker = Future<AiPhotoCheck> Function(int checkpointId);
@@ -19,6 +21,10 @@ class AiPhotoCheckButton extends StatefulWidget {
   final Color accent;
   final AiPhotoChecker checker;
 
+  /// Used when the check is queued offline (dashboard list).
+  final int? surveyJobId;
+  final String? checkpointLabel;
+
   const AiPhotoCheckButton({
     super.key,
     required this.checkpointId,
@@ -28,6 +34,8 @@ class AiPhotoCheckButton extends StatefulWidget {
     this.thumbnail,
     this.accent = const Color(0xFF9B7FFF),
     this.checker = ApiService.checkPhotosWithAi,
+    this.surveyJobId,
+    this.checkpointLabel,
   });
 
   @override
@@ -44,14 +52,23 @@ class _AiPhotoCheckButtonState extends State<AiPhotoCheckButton> {
   }
 
   Future<void> _check() async {
-    if (widget.photoIds.isEmpty || widget.checkpointId <= 0) {
+    if (widget.checkpointId <= 0) {
       _snack('Photos taken offline must sync first. AI photo check needs internet.');
+      return;
+    }
+    if (widget.photoIds.isEmpty) {
+      // Only offline photos: they are uploaded by the next sync, then checked.
+      await _offerQueue('Photos taken offline must sync first. AI photo check needs internet.');
       return;
     }
     setState(() => _busy = true);
     AiPhotoCheck result;
+    String? offline;
     try {
       result = await widget.checker(widget.checkpointId);
+    } on AiOfflineException catch (e) {
+      offline = e.message;
+      return;
     } on AiSuggestionException catch (e) {
       if (mounted) _snack(e.message);
       return;
@@ -60,9 +77,38 @@ class _AiPhotoCheckButtonState extends State<AiPhotoCheckButton> {
       return;
     } finally {
       if (mounted) setState(() => _busy = false);
+      if (offline != null && mounted) await _offerQueue(offline);
     }
     if (!mounted) return;
+    await _present(result);
+  }
 
+  /// Offline: offer to queue the check for after the next sync.
+  Future<void> _offerQueue(String message) async {
+    if (!await askToQueueAi(context, what: 'photo check')) {
+      if (mounted) _snack(message);
+      return;
+    }
+    if (!mounted) return;
+    try {
+      await AiQueueService.enqueue(
+        kind: AiQueueItem.photos,
+        checkpointId: widget.checkpointId,
+        surveyJobId: widget.surveyJobId,
+        label: widget.checkpointLabel ?? '',
+        input: {'photoCount': widget.photoIds.length + widget.unsyncedCount},
+      );
+      if (mounted) _snack('Queued. The photos are checked automatically after the next sync.');
+    } catch (_) {
+      if (mounted) _snack(message);
+    }
+  }
+
+  /// Opens a result that was prepared from the offline queue.
+  Future<void> _reviewQueued(AiQueueItem item) =>
+      _present(AiPhotoCheck.fromJson(item.result!), queued: item);
+
+  Future<void> _present(AiPhotoCheck result, {AiQueueItem? queued}) async {
     final add = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -75,6 +121,8 @@ class _AiPhotoCheckButtonState extends State<AiPhotoCheckButton> {
         accent: widget.accent,
       ),
     );
+    // A reviewed queued result is done (added or dismissed); closing the sheet keeps it.
+    if (queued != null && add != null) await AiQueueService.remove(queued.id);
     if (add == true && mounted && result.suggestedRemark.isNotEmpty) {
       final before = widget.remarks.text.trimRight();
       widget.remarks.text = before.isEmpty ? result.suggestedRemark : '$before ${result.suggestedRemark}';
@@ -84,6 +132,23 @@ class _AiPhotoCheckButtonState extends State<AiPhotoCheckButton> {
 
   @override
   Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _button(),
+        AiQueueStatusChip(
+          checkpointId: widget.checkpointId,
+          kind: AiQueueItem.photos,
+          accent: widget.accent,
+          onReview: _reviewQueued,
+        ),
+      ],
+    );
+  }
+
+  Widget _button() {
     return OutlinedButton.icon(
       key: const Key('aiPhotoCheckButton'),
       onPressed: _busy ? null : _check,
