@@ -32,7 +32,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 16,
+      version: 17,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -252,6 +252,11 @@ class DatabaseHelper {
       await _createIhmOfflineTables(db);
     }
 
+    if (oldVersion < 17) {
+      // Offline AI queue (created only if missing).
+      await _createIhmOfflineTables(db);
+    }
+
     if (oldVersion < 14) {
       // Excel row order for checkpoint cards.
       await _addColumnIfMissing(
@@ -440,6 +445,23 @@ class DatabaseHelper {
   }
 
   Future<void> _createIhmOfflineTables(Database db) async {
+    // AI requests made offline, run after the next sync (see AiQueueService).
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ihm_ai_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        checkpointId INTEGER NOT NULL,
+        surveyJobId INTEGER,
+        label TEXT,
+        inputJson TEXT NOT NULL,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        resultJson TEXT,
+        error TEXT,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )
+    ''');
     await db.execute('''
       CREATE TABLE IF NOT EXISTS ihm_areas (
         id INTEGER PRIMARY KEY,

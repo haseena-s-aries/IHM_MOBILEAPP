@@ -372,6 +372,12 @@ class _IhmCheckpointDetailScreenState extends State<IhmCheckpointDetailScreen> {
 }
 
 // ─── Details Tab ──────────────────────────────────────────────────────────────
+/// Short checkpoint name for the offline AI queue list, e.g. "S01 · Ladder".
+String _aiQueueLabel(IhmCheckpoint c) => [c.sampleNo, c.equipmentName]
+    .map((v) => (v ?? '').toString().trim())
+    .where((v) => v.isNotEmpty)
+    .join(' · ');
+
 class _DetailsTab extends StatelessWidget {
   final IhmCheckpoint checkpoint;
   final bool isPchm;
@@ -604,6 +610,8 @@ class _DetailsTab extends StatelessWidget {
               hazardousMaterial: checkpoint.hazardousMaterial,
               accent: _A.accentPurple,
               checkpointId: checkpoint.id,
+              surveyJobId: checkpoint.surveyJobId,
+              checkpointLabel: _aiQueueLabel(checkpoint),
             ),
             const VoiceLanguageChip(accent: _A.accent),
           ],
@@ -612,6 +620,7 @@ class _DetailsTab extends StatelessWidget {
         CheckpointRecommendationCard(
           checkpointId: checkpoint.id,
           surveyJobId: checkpoint.surveyJobId,
+          checkpointLabel: _aiQueueLabel(checkpoint),
           remarks: remarks,
           locationRemarks: locationRemarks,
           accent: _A.accentPurple,
@@ -2186,6 +2195,8 @@ class _ImagesTabState extends State<_ImagesTab> {
                 unsyncedCount: photos.where((p) => p.id <= 0).length,
                 remarks: widget.remarks,
                 accent: _A.accentPurple,
+                surveyJobId: widget.checkpoint.surveyJobId,
+                checkpointLabel: _aiQueueLabel(widget.checkpoint),
                 thumbnail: (id) {
                   final match = photos.where((p) => p.id == id);
                   return match.isEmpty

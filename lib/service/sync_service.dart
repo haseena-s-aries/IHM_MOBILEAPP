@@ -1,3 +1,4 @@
+import 'package:Auras/service/ai_queue_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:Auras/Db/database_helper.dart';
@@ -320,6 +321,8 @@ class SyncService {
                   : 'Sync completed successfully.'),
       );
       syncStatus.value = snapshot;
+      // Offline AI requests run after the data is synced (in the background).
+      unawaited(AiQueueService.processQueue());
       return snapshot;
     } catch (e) {
       final snapshot = await _buildSnapshot(
@@ -470,6 +473,7 @@ class SyncService {
 
   static Future<void> clearLocalUserData() async {
     await IhmOfflineService.clearLocalUserData();
+    await AiQueueService.clear();
     final db = await DatabaseHelper.instance.database;
     for (final table in [
       'ex_equipment',

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:Auras/ThemeNotifier.dart';
+import 'package:Auras/widgets/ai_queue_banner.dart';
 import 'package:Auras/Db/database_helper.dart';
 import 'package:Auras/model/TotalCertificateCountDto.dart';
 import 'package:Auras/model/app_notification.dart';
@@ -1255,9 +1256,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
 
-      body: _pages == null
-          ? const Center(child: CircularProgressIndicator())
-          : _buildCurrentPage(),
+      body: Column(
+        children: [
+          const AiQueueBanner(),
+          Expanded(
+            child: _pages == null
+                ? const Center(child: CircularProgressIndicator())
+                : _buildCurrentPage(),
+          ),
+        ],
+      ),
       bottomNavigationBar: BottomNavigationBar(
         backgroundColor: colors.bgCard,
         elevation: 12,

@@ -1,6 +1,8 @@
 import 'package:Auras/model/checkpoint_recommendation.dart';
 import 'package:Auras/service/IhmOfflineService.dart';
+import 'package:Auras/service/ai_queue_service.dart';
 import 'package:Auras/service/api_service.dart';
+import 'package:Auras/widgets/ai_queue_ui.dart';
 import 'package:flutter/material.dart';
 
 typedef RecommendationLoader = Future<CheckpointRecommendation?> Function(int checkpointId);
@@ -29,6 +31,9 @@ class CheckpointRecommendationCard extends StatefulWidget {
   final Color? cardColor;
   final Color? borderColor;
 
+  /// Shown on the dashboard list when a request is queued offline.
+  final String? checkpointLabel;
+
   /// Replaceable for tests.
   final RecommendationLoader load;
   final RecommendationSuggester suggest;
@@ -46,6 +51,7 @@ class CheckpointRecommendationCard extends StatefulWidget {
     this.mutedColor,
     this.cardColor,
     this.borderColor,
+    this.checkpointLabel,
     this.load = IhmOfflineService.getRecommendation,
     this.suggest = ApiService.suggestRecommendation,
     this.save = IhmOfflineService.saveRecommendation,
@@ -147,6 +153,7 @@ class _CheckpointRecommendationCardState extends State<CheckpointRecommendationC
       _busy = true;
       _message = null;
     });
+    String? offline;
     try {
       final result = await widget.suggest(
         checkpointId: widget.checkpointId,
@@ -154,6 +161,75 @@ class _CheckpointRecommendationCardState extends State<CheckpointRecommendationC
         locationRemarks: location,
       );
       if (!mounted) return;
+      _applySuggestion(result);
+    } on AiOfflineException catch (e) {
+      offline = e.message;
+    } on AiSuggestionException catch (e) {
+      if (mounted) _setMessage(e.message, error: true);
+    } catch (_) {
+      if (mounted) {
+        _setMessage('AI suggestions are not available right now. You can still write the recommendation yourself.',
+            error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (offline != null && mounted) await _offerQueue(remarks, location, offline);
+  }
+
+  /// Offline: offer to queue the request for after the next sync.
+  Future<void> _offerQueue(String remarks, String location, String message) async {
+    if (widget.checkpointId <= 0 || !await askToQueueAi(context, what: 'recommendation request')) {
+      if (mounted) _setMessage(message, error: true);
+      return;
+    }
+    try {
+      await AiQueueService.enqueue(
+        kind: AiQueueItem.recommendation,
+        checkpointId: widget.checkpointId,
+        surveyJobId: widget.surveyJobId,
+        label: widget.checkpointLabel ?? '',
+        input: {'remarks': remarks, 'locationRemarks': location},
+      );
+      if (mounted) {
+        _setMessage('Queued. The AI draft runs automatically after the next sync. You can still write the recommendation yourself.');
+      }
+    } catch (_) {
+      if (mounted) _setMessage(message, error: true);
+    }
+  }
+
+  /// Opens a draft that was prepared from the offline queue.
+  Future<void> _reviewQueued(AiQueueItem item) async {
+    final changed = widget.remarks.text.trim() != item.remarks.trim() ||
+        widget.locationRemarks.text.trim() != item.locationRemarks.trim();
+    if (changed) {
+      final answer = await askQueuedRemarkChanged(context);
+      if (!mounted || answer == null) return;
+      if (answer == 'run') {
+        await _suggest();
+        return;
+      }
+    }
+    if (_editing && _action.text.trim().isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: const Text('Replace what you are writing with the queued AI draft?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Replace')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    _applySuggestion(RecommendationSuggestion.fromJson(item.result!, widget.checkpointId));
+    await AiQueueService.remove(item.id);
+  }
+
+  void _applySuggestion(RecommendationSuggestion result) {
+    {
       if (!result.needed) {
         _setMessage(result.message.isNotEmpty ? result.message : 'No recommendation is needed.');
         return;
@@ -176,15 +252,6 @@ class _CheckpointRecommendationCardState extends State<CheckpointRecommendationC
         'requiresFollowUp': draft.requiresFollowUp,
       }, model: result.model);
       _setMessage('Check the AI draft, change anything that is not right, then tap Approve. Nothing is saved yet.');
-    } on AiSuggestionException catch (e) {
-      if (mounted) _setMessage(e.message, error: true);
-    } catch (_) {
-      if (mounted) {
-        _setMessage('AI suggestions are not available right now. You can still write the recommendation yourself.',
-            error: true);
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -314,6 +381,12 @@ class _CheckpointRecommendationCardState extends State<CheckpointRecommendationC
                       )
                     : const Icon(Icons.auto_awesome_rounded, size: 18),
                 label: Text(_busy ? 'Preparing...' : 'Suggest recommendation'),
+              ),
+              AiQueueStatusChip(
+                checkpointId: widget.checkpointId,
+                kind: AiQueueItem.recommendation,
+                accent: widget.accent,
+                onReview: _reviewQueued,
               ),
               if (saved == null && !_editing)
                 TextButton(
