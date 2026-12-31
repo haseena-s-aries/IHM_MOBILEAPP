@@ -1813,6 +1813,34 @@ static Future<List<Map<String, dynamic>>> fetchReportRemarks() async {
     return AiRemarkSuggestion.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
+  /// AI check of a checkpoint's uploaded photos for possible visible defects.
+  static Future<AiPhotoCheck> checkPhotosWithAi(int checkpointId) async {
+    http.Response response;
+    try {
+      response = await http
+          .post(
+            Uri.parse('$baseUrl/ihm-survey/checkpoints/$checkpointId/ai-photo-check'),
+            headers: await _authHeaders(json: true),
+            body: '{}',
+          )
+          .timeout(const Duration(seconds: 120));
+    } on TimeoutException {
+      throw AiSuggestionException('The AI photo check took too long. Please try again.');
+    } catch (_) {
+      throw AiSuggestionException('AI photo check needs internet. Check the connection and try again.');
+    }
+    if (response.statusCode != 200) {
+      var text = response.body.trim();
+      if (text.length > 1 && text.startsWith('"') && text.endsWith('"')) {
+        text = text.substring(1, text.length - 1);
+      }
+      throw AiSuggestionException(text.isNotEmpty && text.length < 200 && !text.startsWith('<')
+          ? text
+          : 'AI photo check is not available right now.');
+    }
+    return AiPhotoCheck.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
   /// Records that the surveyor applied an AI suggestion ("Use"), so the
   /// checkpoint's remarks are known to be AI-assisted. Returns the record id,
   /// or null if it could not be saved (history only: never blocks editing).
@@ -2923,4 +2951,65 @@ class AiRemarkSuggestion {
   }
 
   bool get isEmpty => suggestedRemarks.isEmpty && suggestedLocationRemarks.isEmpty;
+}
+
+/// Result of "Check photos with AI".
+class AiPhotoCheck {
+  final List<AiPhotoResult> photos;
+  final String summary;
+  final String suggestedRemark;
+  final int skipped;
+  final String model;
+
+  const AiPhotoCheck({
+    this.photos = const [],
+    this.summary = '',
+    this.suggestedRemark = '',
+    this.skipped = 0,
+    this.model = '',
+  });
+
+  factory AiPhotoCheck.fromJson(Map<String, dynamic> json) {
+    String s(dynamic v) => (v ?? '').toString().trim();
+    return AiPhotoCheck(
+      photos: ((json['photos'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((p) => AiPhotoResult(
+                photoId: int.tryParse('${p['photoId']}') ?? 0,
+                usable: p['usable'] != false,
+                unusableReason: s(p['unusableReason']),
+                findings: ((p['findings'] as List?) ?? const [])
+                    .whereType<Map>()
+                    .map((f) => AiPhotoFinding(
+                          type: s(f['type']),
+                          area: s(f['area']),
+                          confidence: s(f['confidence']).isEmpty ? 'Low' : s(f['confidence']),
+                          text: s(f['text']),
+                        ))
+                    .where((f) => f.text.isNotEmpty)
+                    .toList(),
+              ))
+          .toList(),
+      summary: s(json['summary']),
+      suggestedRemark: s(json['suggestedRemark']),
+      skipped: int.tryParse('${json['skipped'] ?? 0}') ?? 0,
+      model: s(json['model']),
+    );
+  }
+}
+
+class AiPhotoResult {
+  final int photoId;
+  final bool usable;
+  final String unusableReason;
+  final List<AiPhotoFinding> findings;
+  const AiPhotoResult({required this.photoId, this.usable = true, this.unusableReason = '', this.findings = const []});
+}
+
+class AiPhotoFinding {
+  final String type;
+  final String area;
+  final String confidence;
+  final String text;
+  const AiPhotoFinding({this.type = '', this.area = '', this.confidence = 'Low', this.text = ''});
 }
